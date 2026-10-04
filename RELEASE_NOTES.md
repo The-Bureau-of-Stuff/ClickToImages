@@ -1,0 +1,1 @@
+# ClickTo: Images — Release notes
