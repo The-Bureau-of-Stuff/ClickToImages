@@ -1,5 +1,5 @@
-using System.Text;
 using ClickToImages.App.Diagnostics;
+using ClickToImages.App.State;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.ApplicationModel.Resources;
 
@@ -53,47 +53,17 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         // Unpackaged app — command-line args come through Environment, not LaunchActivatedEventArgs.
-        // args[0] is the exe path. `--list <path> [--skipped <path>]` is the shell extension's
-        // launch contract (spec §4.1); bare PDF paths are a dev-launch convenience for running
-        // the app directly (e.g. `dotnet run -- file.pdf`) without going through the shell
-        // extension.
-        string[] cmdArgs = Environment.GetCommandLineArgs();
+        // Element 0 is the exe path.
+        LaunchArguments launch = LaunchArguments.Parse(Environment.GetCommandLineArgs()[1..]);
 
-        string? listPath = FindArgValue(cmdArgs, "--list");
-        if (listPath is not null)
-        {
-            string? skippedPath = FindArgValue(cmdArgs, "--skipped");
-            string[] pdfPaths = ReadAndDeleteTempFile(listPath);
-            string[] skippedNames = skippedPath is not null ? ReadAndDeleteTempFile(skippedPath) : [];
+        IReadOnlyList<string> pdfPaths = launch.ListPath is not null
+            ? LaunchArguments.ReadAndDeleteTempFile(launch.ListPath)
+            : launch.PdfPaths;
+        IReadOnlyList<string> skippedNames = launch.SkippedPath is not null
+            ? LaunchArguments.ReadAndDeleteTempFile(launch.SkippedPath)
+            : [];
 
-            _window = new MainWindow(pdfPaths, skippedNames);
-        }
-        else
-        {
-            _window = new MainWindow(cmdArgs[1..], []);
-        }
-
+        _window = new MainWindow(pdfPaths, skippedNames);
         _window.Activate();
-    }
-
-    private static string? FindArgValue(string[] cmdArgs, string name)
-    {
-        int index = Array.IndexOf(cmdArgs, name);
-        return (index >= 0 && index + 1 < cmdArgs.Length) ? cmdArgs[index + 1] : null;
-    }
-
-    private static string[] ReadAndDeleteTempFile(string path)
-    {
-        string[] lines = File.ReadAllLines(path, Encoding.UTF8);
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup — a leftover temp file is untidy but harmless.
-        }
-
-        return lines;
     }
 }
