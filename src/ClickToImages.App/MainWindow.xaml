@@ -110,18 +110,16 @@
              ProductName, Description and LogDirectoryPath are set in code-behind. -->
         <about:AboutDialog x:Name="AboutDialog">
             <!-- MIT requires the copyright/permission notice be included with distributed copies of
-                 the software. These are the packages this build actually ships: CommunityToolkit.Mvvm
-                 in the app, WIL compiled into the shell extension. Bureau.Common brings nothing
-                 beyond the Windows App SDK. Add a line here with every new package. -->
+                 the software. This is the one package this build actually ships: WIL, compiled into
+                 the shell extension. Bureau.Common brings nothing beyond the Windows App SDK. Add a
+                 line here in the same commit as every new package. -->
             <about:AboutDialog.ThirdPartyNotices>
                 <StackPanel Spacing="12">
                     <TextBlock TextWrapping="Wrap" FontSize="12">
-                        CommunityToolkit.Mvvm — Copyright © .NET Foundation and Contributors
-                        <LineBreak/>
                         Microsoft.Windows.ImplementationLibrary (WIL) — Copyright (c) Microsoft Corporation. All rights reserved.
                     </TextBlock>
 
-                    <TextBlock Text="Each is licensed under the MIT License:" FontSize="12"/>
+                    <TextBlock Text="It is licensed under the MIT License:" FontSize="12"/>
                     <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
                         Permission is hereby granted, free of charge, to any person obtaining a copy of this
                         software and associated documentation files (the "Software"), to deal in the Software
