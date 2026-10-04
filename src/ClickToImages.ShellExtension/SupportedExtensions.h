@@ -7,8 +7,8 @@
 
 namespace ClickToImages::ShellExtension
 {
-    // The context menu's visibility gate. Must stay in lockstep with the app's own C# list once
-    // it exists (spec §0.3: a unit test enforces the match).
+    // The context menu's visibility gate. Must stay in lockstep with Core's SupportedExtensions.All;
+    // SupportedExtensionsSyncTests (Core.Tests) fails if they drift.
     inline constexpr std::array<std::wstring_view, 1> SupportedExtensions =
     {
         L".pdf"
