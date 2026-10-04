@@ -24,12 +24,20 @@ public class SupportedExtensionsSyncTests
         string path = Path.Combine(FindRepoRoot(), "src", "ClickToImages.ShellExtension", "SupportedExtensions.h");
         string source = File.ReadAllText(path);
 
-        Match arrayLiteral = Regex.Match(source, @"SupportedExtensions\s*=\s*\{(?<items>[^}]*)\}");
+        Match arrayLiteral = Regex.Match(
+            source, @"std::array<std::wstring_view,\s*(?<size>\d+)>\s*SupportedExtensions\s*=\s*\{(?<items>[^}]*)\}");
         Assert.True(arrayLiteral.Success, $"Could not find the SupportedExtensions array literal in {path}");
 
-        return Regex.Matches(arrayLiteral.Groups["items"].Value, "L\"([^\"]+)\"")
+        // A commented-out entry (// L".tif",) isn't compiled, so it mustn't count as listed.
+        string items = Regex.Replace(arrayLiteral.Groups["items"].Value, "//.*", "");
+        string[] extensions = Regex.Matches(items, "L\"([^\"]+)\"")
             .Select(m => m.Groups[1].Value)
             .ToArray();
+
+        // std::array accepts fewer initialisers than its size and pads with empty strings, so a
+        // stale size compiles; it has to agree with the entries actually listed.
+        Assert.Equal(int.Parse(arrayLiteral.Groups["size"].Value), extensions.Length);
+        return extensions;
     }
 
     private static string FindRepoRoot()
