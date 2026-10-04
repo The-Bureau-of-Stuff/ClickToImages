@@ -43,5 +43,6 @@
     <value>{0} item(s) skipped: {1}</value>
     <comment>{0} = count, {1} = comma-separated file names</comment>
   </data>
+  <data name="LaunchListUnreadableMessage" xml:space="preserve"><value>The files chosen in File Explorer couldn't be read. Try right-clicking them again.</value></data>
   <data name="UnexpectedErrorMessage" xml:space="preserve"><value>Something unexpected happened. Details were saved to a local log — see About &gt; Diagnostics.</value></data>
 </root>

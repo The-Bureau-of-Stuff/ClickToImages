@@ -29,6 +29,14 @@ public partial class App : Application
         AppLog.LogError("UnhandledException", e.Exception);
         e.Handled = true;
 
+        // Before the window exists there is nothing to keep going in: staying alive would leave a
+        // headless process behind every failed right-click, with no way for the user to close it.
+        if (_window is null)
+        {
+            Exit();
+            return;
+        }
+
         try
         {
             _window?.ShowErrorMessage(ResourceLoader.GetString("UnexpectedErrorMessage"));
@@ -56,14 +64,41 @@ public partial class App : Application
         // Element 0 is the exe path.
         LaunchArguments launch = LaunchArguments.Parse(Environment.GetCommandLineArgs()[1..]);
 
-        IReadOnlyList<string> pdfPaths = launch.ListPath is not null
-            ? LaunchArguments.ReadAndDeleteTempFile(launch.ListPath)
-            : launch.PdfPaths;
-        IReadOnlyList<string> skippedNames = launch.SkippedPath is not null
-            ? LaunchArguments.ReadAndDeleteTempFile(launch.SkippedPath)
-            : [];
+        IReadOnlyList<string> pdfPaths = launch.PdfPaths;
+        bool listUnreadable = false;
+        if (launch.ListPath is not null)
+        {
+            string[]? listedPaths = TryReadTempFile(launch.ListPath);
+            listUnreadable = listedPaths is null;
+            pdfPaths = listedPaths ?? [];
+        }
+
+        // An unreadable .skipped file only costs the warning about which items were left out; the
+        // PDFs still open, so it gets no message of its own beyond the log.
+        IReadOnlyList<string> skippedNames =
+            (launch.SkippedPath is not null ? TryReadTempFile(launch.SkippedPath) : null) ?? [];
 
         _window = new MainWindow(pdfPaths, skippedNames);
+        if (listUnreadable)
+        {
+            _window.ShowErrorMessage(ResourceLoader.GetString("LaunchListUnreadableMessage"));
+        }
+
         _window.Activate();
+    }
+
+    // Null when the shell extension's temp file has gone (a temp sweep) or can't be opened. The
+    // window still opens, so a right-click never ends in nothing visible.
+    private static string[]? TryReadTempFile(string path)
+    {
+        try
+        {
+            return LaunchArguments.ReadAndDeleteTempFile(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.LogError("ReadLaunchTempFile", ex);
+            return null;
+        }
     }
 }
