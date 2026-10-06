@@ -7,4 +7,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="ClickToImages.Core.Tests" />
+  </ItemGroup>
+
 </Project>

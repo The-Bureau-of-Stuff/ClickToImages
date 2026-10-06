@@ -249,26 +249,34 @@ still non-negotiable: a folder of scanned PDFs will blow the command line.
 
 ### 4.2 Rendering engine (`ClickToImages.Core`)
 
-The whole engine, essentially:
+Implemented in `Rendering/PdfPageRenderer.cs`. The shape, as M1 found it has to be:
 
 ```csharp
 StorageFile file = await StorageFile.GetFileFromPathAsync(pdfPath);
 PdfDocument doc = await PdfDocument.LoadFromFileAsync(file);          // + password overload
 
 using PdfPage page = doc.GetPage(pageIndex);
+(uint width, uint height) = (page.Size.Width * dpi / 96, page.Size.Height * dpi / 96);  // rounded
+double scale = /* probe render at 10000x1, measure what comes back */;
 var options = new PdfPageRenderOptions
 {
-    // page.Size is in 96-DPI units, so scale is simply targetDpi / 96.
-    DestinationWidth  = (uint)Math.Round(page.Size.Width  * dpi / 96.0),
-    DestinationHeight = (uint)Math.Round(page.Size.Height * dpi / 96.0),
-    BitmapEncoderId   = BitmapEncoder.PngEncoderId,   // or Jpeg / Tiff
+    DestinationWidth  = (uint)Math.Ceiling(width  / scale),
+    DestinationHeight = (uint)Math.Ceiling(height / scale),
 };
-using IRandomAccessStream outStream = await outFile.OpenAsync(FileAccessMode.ReadWrite);
-await page.RenderToStreamAsync(outStream, options);
+await page.RenderToStreamAsync(inMemoryBmp, options);
+// decode, crop to exactly width x height, set DpiX/DpiY, encode with BitmapEncoder
 ```
 
-**Resolution.** `PdfPage.Size` is in 96-DPI view units, so DPI is a pure multiplier. Offered
-as named presets rather than a raw number, because "DPI" means nothing to most users:
+**Resolution.** `PdfPage.Size` is in 96-DPI view units and already reflects the crop box and
+`/Rotate`, so the pixel size wanted is a pure multiplication. **But `RenderToStreamAsync` does
+not render at the destination size it is given** (found in M1): it treats `DestinationWidth`/
+`Height` as view units and multiplies them by a display scale of its own choosing, and writes
+that scale into the file as its DPI. On a 140%-scaled machine that was 1.4x in one process and
+1.5x in another, unaffected by the process's DPI awareness. Uncorrected, "150 DPI" came out at
+210-225 DPI, and differently on every machine. Hence the probe-measure-divide-crop above; the
+crop removes the rounding overshoot, at most a pixel or so off the right and bottom edges.
+
+Offered as named presets rather than a raw number, because "DPI" means nothing to most users:
 
 | Preset | DPI | Intent |
 |---|---|---|
@@ -278,10 +286,14 @@ as named presets rather than a raw number, because "DPI" means nothing to most u
 | Maximum | 600 | Fine detail, OCR elsewhere, large files |
 
 96 DPI is the API default and is, as Raymond Chen puts it, "the resolution of a
-first-generation fax machine." **Do not ship 96 as the default.** 150 is the default.
+first-generation fax machine." **Do not ship 96 as the default.** 150 is the default. M1
+checked it against a real copier scan and a real A4 Word report: body text at 150 is clean and
+readable at 1:1 (as long as it really is 150; see above).
 
 **Formats:** PNG (default, lossless, transparent-capable), JPEG (with a quality slider,
-smallest files), TIFF (archival). Selected by `BitmapEncoderId` — no encoding code of our own.
+smallest files), TIFF (archival). Encoded with the OS's own `BitmapEncoder`, not via
+`PdfPageRenderOptions.BitmapEncoderId`: that route can't crop, writes the wrong DPI into the
+file, and has no JPEG quality setting.
 
 **Background.** `PdfPageRenderOptions.BackgroundColor` defaults to white. Expose a
 **Transparent background** toggle for PNG only, greyed out for JPEG and TIFF where it is
@@ -290,6 +302,11 @@ meaningless.
 **Password-protected PDFs.** `LoadFromFileAsync(file, password)` exists. On a load failure that
 indicates encryption, prompt once per document with the filename shown, and never store the
 password. A document whose password is refused is reported as skipped, not as an error.
+`Windows.Data.Pdf` cannot open AES-256 (`/V 5 /R 6`) encryption at all, even when the user
+password is empty (a permissions-only PDF that every viewer opens silently): `LoadFromFileAsync`
+fails with HRESULT `0x80048040` whatever password is given. Don't prompt for that one, since no
+password helps; report it as skipped with that reason. Not yet checked: the HRESULT for a genuine
+wrong password on AES-128/RC4 encryption, which is what should trigger the prompt.
 
 ### 4.3 Main app (`ClickToImages.App`)
 
@@ -354,8 +371,12 @@ Implementation notes:
 - **`PdfDocument` is not safe to render from several threads at once.** Serialise renders per
   document, and parallelise across documents rather than within one. Getting this wrong
   produces intermittent corruption that is very hard to reproduce.
-- At 600 DPI an A3 page is ~100 megapixels. Stream each page to disk and release it before
-  starting the next; never hold more than one full-resolution page.
+- At 600 DPI an A3 page is ~100 megapixels. Finish each page and release it before starting
+  the next; never hold more than one full-resolution page. The §4.2 decode-crop-encode step
+  holds one page in memory (about 450 MB peak for A4 at 600 DPI), and the `BitmapDecoder`
+  frees its buffers only when finalized, so the renderer forces a GC after each page. Measured
+  in M1: 20 A4 pages at 600 DPI peaked at 517 MB in 19.5 s; without that GC they reached
+  1,052 MB. An A3 page at 600 DPI will likely exceed 600 MB on its own; not yet measured.
 - Export must be cancellable between pages and must delete partial output on cancel.
 
 ---

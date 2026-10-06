@@ -1,0 +1,185 @@
+using Windows.Data.Pdf;
+using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+using Windows.Storage.Streams;
+using Windows.UI;
+
+namespace ClickToImages.Core.Rendering;
+
+/// <summary>
+/// One open PDF and the only way to render its pages. <see cref="PdfDocument"/> is not safe to
+/// render from several threads at once (spec §5): it corrupts output intermittently rather than
+/// failing. Every page access therefore goes through this instance's gate, so callers can fan out
+/// across documents freely but never within one.
+/// </summary>
+public sealed class PdfPageRenderer
+{
+    // Wide enough that the measured scale is accurate to 1/10000, so a 600-DPI A3 page still
+    // lands within a pixel; one pixel tall so the probe render costs next to nothing.
+    private const uint ScaleProbeWidth = 10_000;
+
+    private readonly PdfDocument document;
+    private readonly SemaphoreSlim pageGate = new(1, 1);
+
+    private PdfPageRenderer(PdfDocument document)
+    {
+        this.document = document;
+    }
+
+    public int PageCount => (int)document.PageCount;
+
+    // GetFileFromPathAsync + LoadFromFileAsync open the file for reading only; the source PDF is
+    // never written (spec §10).
+    public static async Task<PdfPageRenderer> OpenAsync(string pdfPath)
+    {
+        StorageFile file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(pdfPath));
+        return new PdfPageRenderer(await PdfDocument.LoadFromFileAsync(file));
+    }
+
+    /// <summary>
+    /// <see cref="PdfPage.Size"/> is in 96-DPI view units and already reflects the page's crop box
+    /// and /Rotate, so the pixel size wanted at a DPI is a plain multiplication.
+    /// </summary>
+    public static (uint Width, uint Height) PixelSize(Size pageSize, int dpi)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(dpi);
+        return (ScaleToPixels(pageSize.Width, dpi), ScaleToPixels(pageSize.Height, dpi));
+    }
+
+    public async Task<Size> GetPageSizeAsync(int pageNumber)
+    {
+        uint pageIndex = PageIndex(pageNumber);
+        await pageGate.WaitAsync();
+        try
+        {
+            using PdfPage page = document.GetPage(pageIndex);
+            return page.Size;
+        }
+        finally
+        {
+            pageGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Renders one page (1-based) to <paramref name="outputPath"/> at exactly
+    /// <see cref="PixelSize"/> for the requested DPI, overwriting the file. One page is held in
+    /// memory at a time. On any failure, cancellation included, the partial file is deleted.
+    /// </summary>
+    public async Task RenderToFileAsync(
+        int pageNumber, PageRenderSettings settings, string outputPath, CancellationToken cancellationToken = default)
+    {
+        if (settings.TransparentBackground && !settings.Format.SupportsTransparency())
+        {
+            throw new ArgumentException($"{settings.Format} has no transparency; only PNG does.", nameof(settings));
+        }
+
+        uint pageIndex = PageIndex(pageNumber);
+        await pageGate.WaitAsync(cancellationToken);
+        try
+        {
+            using PdfPage page = document.GetPage(pageIndex);
+            using SoftwareBitmap bitmap = await RenderExactAsync(page, settings, cancellationToken);
+            await WriteEncodedAsync(bitmap, settings, outputPath, cancellationToken);
+        }
+        finally
+        {
+            // The BitmapDecoder has no Dispose and keeps the page-sized render stream alive until
+            // its finalizer runs, and native memory puts no pressure on the GC. Without this, 600-DPI
+            // A4 pages piled up at ~150 MB each to over 1 GB; spec §5 allows 600 MB and one page.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            pageGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// RenderToStreamAsync treats DestinationWidth/Height as view units and multiplies them by a
+    /// display scale it picks for itself: 1.4 in one process and 1.5 in another on the same
+    /// 140%-scaled machine, unaffected by the process's DPI awareness. So the scale is measured
+    /// with a tiny probe render, the destination is divided by it, rounded up so the render is
+    /// never short, and the overshoot (a pixel or so) is cropped off the right and bottom edges.
+    /// </summary>
+    private static async Task<SoftwareBitmap> RenderExactAsync(
+        PdfPage page, PageRenderSettings settings, CancellationToken cancellationToken)
+    {
+        (uint width, uint height) = PixelSize(page.Size, settings.Dpi);
+        double renderScale = await MeasureRenderScaleAsync(page, cancellationToken);
+        var options = new PdfPageRenderOptions
+        {
+            DestinationWidth = (uint)Math.Ceiling(width / renderScale),
+            DestinationHeight = (uint)Math.Ceiling(height / renderScale),
+        };
+        if (settings.TransparentBackground)
+        {
+            options.BackgroundColor = Color.FromArgb(0, 255, 255, 255);
+        }
+
+        using var rendered = new InMemoryRandomAccessStream();
+        await page.RenderToStreamAsync(rendered, options).AsTask(cancellationToken);
+        BitmapDecoder decoder = await BitmapDecoder.CreateAsync(rendered).AsTask(cancellationToken);
+        if (decoder.PixelWidth < width || decoder.PixelHeight < height)
+        {
+            throw new InvalidOperationException(
+                $"Render came out {decoder.PixelWidth}x{decoder.PixelHeight}, short of {width}x{height}: " +
+                $"the renderer did not scale by the probed {renderScale}.");
+        }
+
+        var crop = new BitmapTransform { Bounds = new BitmapBounds { Width = width, Height = height } };
+        BitmapAlphaMode alphaMode = settings.TransparentBackground ? BitmapAlphaMode.Straight : BitmapAlphaMode.Ignore;
+        SoftwareBitmap bitmap = await decoder.GetSoftwareBitmapAsync(
+            BitmapPixelFormat.Bgra8, alphaMode, crop, ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage).AsTask(cancellationToken);
+        bitmap.DpiX = settings.Dpi;
+        bitmap.DpiY = settings.Dpi;
+        return bitmap;
+    }
+
+    private static async Task<double> MeasureRenderScaleAsync(PdfPage page, CancellationToken cancellationToken)
+    {
+        using var probe = new InMemoryRandomAccessStream();
+        var options = new PdfPageRenderOptions { DestinationWidth = ScaleProbeWidth, DestinationHeight = 1 };
+        await page.RenderToStreamAsync(probe, options).AsTask(cancellationToken);
+        BitmapDecoder decoder = await BitmapDecoder.CreateAsync(probe).AsTask(cancellationToken);
+        return (double)decoder.PixelWidth / ScaleProbeWidth;
+    }
+
+    // Internal so a test can reach the delete-on-failure path: through RenderToFileAsync, a
+    // cancelled token stops at the gate before any file exists. The stream must stay inside the
+    // try, so it is closed before the delete; hoisted out, the delete hits a sharing violation.
+    internal static async Task WriteEncodedAsync(
+        SoftwareBitmap bitmap, PageRenderSettings settings, string outputPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var fileStream = new FileStream(outputPath, FileMode.Create, FileAccess.ReadWrite);
+            using IRandomAccessStream output = fileStream.AsRandomAccessStream();
+            BitmapEncoder encoder = settings.Format == PageImageFormat.Jpeg
+                ? await BitmapEncoder.CreateAsync(settings.Format.EncoderId(), output, JpegOptions(settings.JpegQuality))
+                : await BitmapEncoder.CreateAsync(settings.Format.EncoderId(), output);
+            encoder.SetSoftwareBitmap(bitmap);
+            await encoder.FlushAsync().AsTask(cancellationToken);
+        }
+        catch
+        {
+            File.Delete(outputPath);
+            throw;
+        }
+    }
+
+    private static BitmapPropertySet JpegOptions(int quality) => new()
+    {
+        ["ImageQuality"] = new BitmapTypedValue(quality / 100f, PropertyType.Single),
+    };
+
+    private static uint ScaleToPixels(double viewUnits, int dpi) =>
+        (uint)Math.Max(1, Math.Round(viewUnits * dpi / 96.0));
+
+    private uint PageIndex(int pageNumber)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(pageNumber, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageNumber, PageCount);
+        return (uint)(pageNumber - 1);
+    }
+}
