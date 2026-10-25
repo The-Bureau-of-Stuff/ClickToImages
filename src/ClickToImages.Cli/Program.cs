@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using ClickToImages.Core;
+using ClickToImages.Core.Export;
 using ClickToImages.Core.Rendering;
 using Windows.Foundation;
 
@@ -65,7 +66,7 @@ if (settings.TransparentBackground && !settings.Format.SupportsTransparency())
     return 1;
 }
 
-if (!File.Exists(pdfPath) || !SupportedExtensions.All.Contains(Path.GetExtension(pdfPath).ToLowerInvariant()))
+if (!File.Exists(pdfPath) || !SupportedExtensions.Includes(pdfPath))
 {
     Console.Error.WriteLine($"Not a PDF file: {pdfPath}");
     return 1;
@@ -95,7 +96,7 @@ catch (FormatException ex)
     return 1;
 }
 
-outputFolder ??= PageFileNaming.DefaultOutputFolder(pdfPath);
+outputFolder ??= OutputLocation.SubfolderNamedAfterPdf.FolderFor(pdfPath, chosenFolder: null);
 try
 {
     Directory.CreateDirectory(outputFolder);
@@ -109,12 +110,13 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 Console.WriteLine($"{pdfPath}: {renderer.PageCount} page(s); rendering {pageNumbers.Count} at {settings.Dpi} DPI " +
     $"{settings.Format}{(settings.TransparentBackground ? " (transparent)" : "")} -> {outputFolder}");
 
+var naming = new FileNamePattern(FileNamePattern.Default);
 Stopwatch total = Stopwatch.StartNew();
 long totalBytes = 0;
 foreach (int pageNumber in pageNumbers)
 {
     string outputPath = Path.Combine(
-        outputFolder, PageFileNaming.DefaultFileName(pdfPath, pageNumber, renderer.PageCount, settings.Format));
+        outputFolder, naming.FileName(pdfPath, pageNumber, renderer.PageCount, settings.Dpi, settings.Format));
     Size pageSize = await renderer.GetPageSizeAsync(pageNumber);
     (uint width, uint height) = PdfPageRenderer.PixelSize(pageSize, settings.Dpi);
 

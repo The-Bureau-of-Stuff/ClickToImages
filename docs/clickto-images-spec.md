@@ -305,8 +305,11 @@ password. A document whose password is refused is reported as skipped, not as an
 `Windows.Data.Pdf` cannot open AES-256 (`/V 5 /R 6`) encryption at all, even when the user
 password is empty (a permissions-only PDF that every viewer opens silently): `LoadFromFileAsync`
 fails with HRESULT `0x80048040` whatever password is given. Don't prompt for that one, since no
-password helps; report it as skipped with that reason. Not yet checked: the HRESULT for a genuine
-wrong password on AES-128/RC4 encryption, which is what should trigger the prompt.
+password helps; report it as skipped with that reason. The prompt's trigger, measured in M4 on
+RC4-128 (`/V 2 /R 3`) PDFs: no password, an empty one and a wrong one all fail with `0x8007052B`
+(`ERROR_WRONG_PASSWORD`); the user or the owner password opens it, and a permissions-only one
+(empty user password) opens with none. AES-128 (`/V 4`) is not measured; it is expected to behave
+the same; if it didn't, it would show as an ordinary open failure under its own heading.
 
 ### 4.3 Main app (`ClickToImages.App`)
 
@@ -431,12 +434,12 @@ Certification Kit.
 - [ ] Odd / even / range selection produce exactly the expected page sets
 - [ ] Exported page dimensions match the requested DPI to within one pixel
 - [ ] 150 DPI output of a text page is comfortably readable at 100% zoom
-- [ ] Transparent-background PNG has genuine alpha, and the toggle is disabled for JPEG/TIFF
+- [x] Transparent-background PNG has genuine alpha, and the toggle is disabled for JPEG/TIFF
 - [ ] Rotation applies to output and never modifies the source PDF
-- [ ] A password-protected PDF prompts once, and a refused password skips that document only
+- [x] A password-protected PDF prompts once, and a refused password skips that document only
 - [ ] Multi-document export names files without collision across source documents
-- [ ] Copy-to-clipboard pastes into Word, Paint and Outlook
-- [ ] Export is cancellable and leaves no partial files
+- [x] Copy-to-clipboard pastes into Word, Paint and Outlook
+- [x] Export is cancellable and leaves no partial files
 - [ ] Source PDFs are byte-identical after every operation
 - [ ] A corrupt PDF produces a per-document error, not a crash
 - [ ] Package declares no network capability, and the code calls no networking API

@@ -1,8 +1,24 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Bureau.Common;
 using ClickToImages.App.Diagnostics;
 using ClickToImages.App.State;
+using ClickToImages.App.ViewModels;
+using ClickToImages.Core;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Windows.ApplicationModel.Resources;
+using Windows.Foundation;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace ClickToImages.App;
 
@@ -10,20 +26,32 @@ public sealed partial class MainWindow : Window
 {
     private static readonly ResourceLoader ResourceLoader = new();
 
+    private readonly ThumbnailLoader _thumbnails;
+    private readonly IReadOnlyList<string> _launchPdfPaths;
+    private readonly List<string> _launchSkippedNames;
+
+    // Held by whichever ContentDialog is open; see ShowDialogAsync.
+    private readonly SemaphoreSlim _dialogTurn = new(1, 1);
+
     private bool _optionsExpanded;
+    // The page the overlay is showing; what its rotate buttons, tick box and R act on.
+    private PageItem? _previewItem;
+
+    // The page being rendered to replace it, if any. Kept apart so nothing acts on a page that
+    // isn't on screen yet, and so a render that a later step overtook is dropped.
+    private PageItem? _requestedPreview;
 
     // pdfPaths come from the shell extension's .list file or the dev command line; skippedNames
-    // are items the selection included but the shell extension excluded. The PDFs only set the
-    // window title for now — loading them into the page grid is M2 (spec §6).
+    // are items the selection included but the shell extension excluded. A dev command line can
+    // name anything, so non-PDFs are filtered out here too.
     public MainWindow(IReadOnlyList<string> pdfPaths, IReadOnlyList<string> skippedNames)
     {
         InitializeComponent();
 
-        string? sourceFolder = pdfPaths.Count > 0 ? Path.GetDirectoryName(pdfPaths[0]) : null;
-        Title = WindowTitle.Format(
-            sourceFolder,
-            ResourceLoader.GetString("WindowTitle"),
-            ResourceLoader.GetString("WindowTitleWithFolderFormat"));
+        _launchPdfPaths = pdfPaths.Where(SupportedExtensions.Includes).ToList();
+        _launchSkippedNames =
+            [.. skippedNames, .. pdfPaths.Where(path => !SupportedExtensions.Includes(path)).Select(Path.GetFileName)!];
+        SetTitleFromFolderOf(_launchPdfPaths);
 
         AboutDialog.ProductName = ResourceLoader.GetString("WindowTitle");
         AboutDialog.Description = ResourceLoader.GetString("AppDescriptionText");
@@ -36,17 +64,38 @@ public sealed partial class MainWindow : Window
         // this explicit call regardless of packaging state, or it falls back to WinUI's
         // generic default icon.
         Microsoft.UI.WindowId windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
-        Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId).SetIcon("Assets\\ClickToImages.ico");
+        Microsoft.UI.Windowing.AppWindow appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
+        appWindow.SetIcon("Assets\\ClickToImages.ico");
+        appWindow.Closing += AppWindow_Closing;
 
         TitleBarTheme.Follow(this, RootGrid);
 
-        if (skippedNames.Count > 0)
+        ViewModel = new MainViewModel(AskPasswordAsync);
+        RefreshSkippedInfoBar();
+        RootGrid.DataContext = ViewModel;
+        ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+        ViewModel.Documents.CollectionChanged += Documents_CollectionChanged;
+        PagesGridView.ItemsSource = new CollectionViewSource
         {
-            SkippedFilesInfoBar.Message = string.Format(
-                ResourceLoader.GetString("SkippedFilesFormat"), skippedNames.Count, string.Join(", ", skippedNames));
-            SkippedFilesInfoBar.IsOpen = true;
-        }
+            IsSourceGrouped = true,
+            ItemsPath = new PropertyPath(nameof(DocumentGroup.Pages)),
+            Source = ViewModel.Documents,
+        }.View;
+        _thumbnails = new ThumbnailLoader(ViewModel.Pages);
+        _ = new VisibleTileTracker(PagesGridView, _thumbnails.SetVisibleRange);
+
+        ShowOptionsInControls();
+        // On close rather than on every change: a Slider drag or typing in the pattern box would
+        // otherwise write the file at every step.
+        Closed += (_, _) => AppSettings.Save(_options);
+
+        // On the root, not the grid, so the keys still work once focus is on the preview overlay's
+        // controls or the toolbar. GridView marks arrow keys (and some others) handled before a
+        // plain KeyDown handler sees them (lessons.md); handledEventsToo keeps them reachable.
+        RootGrid.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(RootGrid_KeyDown), true);
     }
+
+    public MainViewModel ViewModel { get; }
 
     public void ShowErrorMessage(string message)
     {
@@ -54,16 +103,456 @@ public sealed partial class MainWindow : Window
         ErrorText.Visibility = Visibility.Visible;
     }
 
-    private async void AboutButton_Click(object sender, RoutedEventArgs e)
+    private void ClearErrorMessage()
     {
-        AboutDialog.XamlRoot = RootGrid.XamlRoot;
-        await AboutDialog.ShowAsync();
+        ErrorText.Text = "";
+        ErrorText.Visibility = Visibility.Collapsed;
     }
 
-    private void OptionsHeaderButton_Click(object sender, RoutedEventArgs e)
+    // Loading waits for this rather than starting in the constructor: the thumbnails' pixel size
+    // needs XamlRoot's display scale, and the window should be on screen before any PDF is read.
+    private async void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
-        _optionsExpanded = !_optionsExpanded;
-        OptionsBody.Visibility = _optionsExpanded ? Visibility.Visible : Visibility.Collapsed;
-        OptionsHeaderChevron.Glyph = _optionsExpanded ? "" : "";
+        RootGrid.Loaded -= RootGrid_Loaded;
+        _thumbnails.SetRasterizationScale(RootGrid.XamlRoot.RasterizationScale);
+        RootGrid.XamlRoot.Changed += (root, _) => _thumbnails.SetRasterizationScale(root.RasterizationScale);
+
+        PreviewOverlay.SizeChanged += (_, _) => FitPreviewImage();
+
+        if (_launchPdfPaths.Count > 0)
+        {
+            await LoadPdfsAsync(_launchPdfPaths);
+        }
+    }
+
+    private async Task LoadPdfsAsync(IReadOnlyList<string> pdfPaths)
+    {
+        await ViewModel.LoadAsync(pdfPaths);
+        RefreshSkippedInfoBar();
+    }
+
+    // The launch's skipped items and any PDF skipped for its encryption, in one list.
+    private void RefreshSkippedInfoBar()
+    {
+        List<string> names = [.. _launchSkippedNames, .. ViewModel.SkippedDocuments.Select(DescribeSkipped)];
+        if (names.Count == 0)
+        {
+            return;
+        }
+
+        SkippedFilesInfoBar.Message = string.Format(
+            ResourceLoader.GetString("SkippedFilesFormat"), names.Count, string.Join(", ", names));
+        SkippedFilesInfoBar.IsOpen = true;
+    }
+
+    private static string DescribeSkipped(SkippedDocument document) => string.Format(
+        document.Reason switch
+        {
+            SkipReason.NoPasswordGiven => ResourceLoader.GetString("SkippedNoPasswordFormat"),
+            SkipReason.WrongPassword => ResourceLoader.GetString("SkippedWrongPasswordFormat"),
+            _ => ResourceLoader.GetString("SkippedUnsupportedEncryptionFormat"),
+        },
+        document.FileName);
+
+    // One prompt per protected PDF; the view model opens it with what comes back and keeps
+    // nothing. The box is cleared straight away, so the password doesn't sit in the control
+    // until the next prompt (spec §10).
+    private async Task<string?> AskPasswordAsync(string fileName)
+    {
+        PasswordPromptText.Text = string.Format(ResourceLoader.GetString("PasswordPromptFormat"), fileName);
+        PasswordInput.Password = "";
+        ContentDialogResult result = await ShowDialogAsync(PasswordDialog);
+        string password = PasswordInput.Password;
+        PasswordInput.Password = "";
+        return result == ContentDialogResult.Primary ? password : null;
+    }
+
+    private void SetTitleFromFolderOf(IReadOnlyList<string> pdfPaths)
+    {
+        string? sourceFolder = pdfPaths.Count > 0 ? Path.GetDirectoryName(pdfPaths[0]) : null;
+        Title = WindowTitle.Format(
+            sourceFolder,
+            ResourceLoader.GetString("WindowTitle"),
+            ResourceLoader.GetString("WindowTitleWithFolderFormat"));
+    }
+
+    private void Documents_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        foreach (DocumentGroup document in e.NewItems?.OfType<DocumentGroup>() ?? [])
+        {
+            if (document.OpenFailure is not null)
+            {
+                AppLog.LogWarning("OpenDocument", $"{document.Path}: {document.OpenFailure}");
+            }
+
+            _thumbnails.Add(document.Pages);
+        }
+
+        RefreshNamingExample();
+    }
+
+    private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.CheckedPageCount) or nameof(MainViewModel.TotalPageCount))
+        {
+            CheckedPagesText.Text = ViewModel.TotalPageCount == 0
+                ? ""
+                : string.Format(
+                    ResourceLoader.GetString("CheckedPagesFormat"), ViewModel.CheckedPageCount, ViewModel.TotalPageCount);
+            RefreshSaveButton();
+        }
+    }
+
+    private async void ChoosePdfsButton_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker
+        {
+            ViewMode = PickerViewMode.List,
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SettingsIdentifier = "ChoosePdfs",
+        };
+        foreach (string extension in SupportedExtensions.All)
+        {
+            picker.FileTypeFilter.Add(extension);
+        }
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        IReadOnlyList<StorageFile> files = await picker.PickMultipleFilesAsync();
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        List<string> paths = files.Select(file => file.Path).ToList();
+        SetTitleFromFolderOf(paths);
+        await LoadPdfsAsync(paths);
+    }
+
+    private async void AboutButton_Click(object sender, RoutedEventArgs e) => await ShowDialogAsync(AboutDialog);
+
+    // Only one ContentDialog can be open per window, and ShowAsync throws if another still is
+    // (lessons.md). The window has four, and a password prompt can come up mid-load while the
+    // Replace or close dialog is open, so each waits its turn here rather than hiding a dialog the
+    // user is answering. About is the exception: it only shows information, so it is closed to
+    // make way, which also hands over its turn.
+    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
+    {
+        if (dialog != AboutDialog)
+        {
+            AboutDialog.Hide();
+        }
+
+        await _dialogTurn.WaitAsync();
+        try
+        {
+            dialog.XamlRoot = RootGrid.XamlRoot;
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            _dialogTurn.Release();
+        }
+    }
+
+    private void OptionsHeaderButton_Click(object sender, RoutedEventArgs e) => SetOptionsExpanded(!_optionsExpanded);
+
+    private void UndoButton_Click(object sender, RoutedEventArgs e) => UndoLastChange();
+
+    private void SelectAll_Click(object sender, RoutedEventArgs e) => ViewModel.CheckAllPages();
+
+    private void SelectNone_Click(object sender, RoutedEventArgs e) => ViewModel.CheckNoPages();
+
+    private void InvertSelection_Click(object sender, RoutedEventArgs e) => ViewModel.InvertChecks();
+
+    private void SelectOdd_Click(object sender, RoutedEventArgs e) => ViewModel.CheckOddPages();
+
+    private void SelectEven_Click(object sender, RoutedEventArgs e) => ViewModel.CheckEvenPages();
+
+    private void ApplyRangeButton_Click(object sender, RoutedEventArgs e) => ApplyPageRange();
+
+    private void PageRangeBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            ApplyPageRange();
+            e.Handled = true;
+        }
+    }
+
+    private void ApplyPageRange()
+    {
+        if (!ViewModel.TryCheckRange(PageRangeBox.Text))
+        {
+            FlyoutBase.ShowAttachedFlyout(PageRangeBox);
+        }
+    }
+
+    // The checkbox has already toggled itself; this records the change, undoably.
+    private void PageCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        var checkBox = (CheckBox)sender;
+        if (checkBox.Tag is PageItem page)
+        {
+            ViewModel.SetPageChecked(page, checkBox.IsChecked == true);
+        }
+    }
+
+    // Source of truth stays GridView.SelectedItems; this mirrors it onto each PageItem so the
+    // DataTemplate can draw the highlight.
+    private void PagesGridView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        foreach (PageItem page in e.RemovedItems.OfType<PageItem>())
+        {
+            page.IsSelected = false;
+        }
+
+        foreach (PageItem page in e.AddedItems.OfType<PageItem>())
+        {
+            page.IsSelected = true;
+        }
+    }
+
+    // On the tile's root rather than per button, so moving between the tile and its own buttons
+    // never fires Exited (app-conventions.md → Tiles over images).
+    private void Tile_PointerEntered(object sender, PointerRoutedEventArgs e) => SetChromeOpacity(sender, 1.0);
+
+    private void Tile_PointerExited(object sender, PointerRoutedEventArgs e) => SetChromeOpacity(sender, 0.55);
+
+    private static void SetChromeOpacity(object tile, double opacity)
+    {
+        if (((FrameworkElement)tile).FindName("ChromePill") is Border pill)
+        {
+            pill.Opacity = opacity;
+        }
+    }
+
+    private void RotateLeftButton_Click(object sender, RoutedEventArgs e) => RotateTile(sender, clockwise: false);
+
+    private void RotateRightButton_Click(object sender, RoutedEventArgs e) => RotateTile(sender, clockwise: true);
+
+    private void RotateTile(object button, bool clockwise)
+    {
+        if (((FrameworkElement)button).Tag is PageItem page)
+        {
+            ViewModel.Rotate([page], clockwise);
+        }
+    }
+
+    private async void PreviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).Tag is PageItem page)
+        {
+            await ShowPreviewAsync(page);
+        }
+    }
+
+    // DoubleTapped bubbles up from the tile's buttons and checkbox too, so two quick clicks on
+    // one of them would also open the preview underneath (lessons.md → Routed events).
+    private async void Tile_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source && HasButtonAncestor(source))
+        {
+            return;
+        }
+
+        if (((FrameworkElement)sender).Tag is PageItem page)
+        {
+            await ShowPreviewAsync(page);
+        }
+    }
+
+    private static bool HasButtonAncestor(DependencyObject element)
+    {
+        for (DependencyObject? current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is ButtonBase)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Rendered afresh at the window's own pixel size rather than enlarging the thumbnail. A page
+    // that failed as a thumbnail would only fail again, so it doesn't open.
+    private async Task ShowPreviewAsync(PageItem page)
+    {
+        if (page.Document.Renderer is not { } renderer || page.HasError)
+        {
+            return;
+        }
+
+        _requestedPreview = page;
+        uint longEdgePixels = (uint)Math.Round(
+            Math.Max(RootGrid.ActualWidth, RootGrid.ActualHeight) * RootGrid.XamlRoot.RasterizationScale);
+        BitmapImage image;
+        try
+        {
+            byte[] png = await Task.Run(() => renderer.RenderScaledPngAsync(page.PageNumber, longEdgePixels));
+            image = await BitmapImages.FromEncodedAsync(png);
+        }
+        catch (Exception ex)
+        {
+            // Best-effort, like the siblings' preview: the tile is still there to work with.
+            AppLog.LogWarning("ShowPreviewAsync", $"{page.Document.FileName} p{page.PageNumber}: {ex}");
+            if (_requestedPreview == page)
+            {
+                _requestedPreview = null;
+            }
+
+            return;
+        }
+
+        // Stepped to another page, or closed, while this one rendered.
+        if (_requestedPreview != page)
+        {
+            return;
+        }
+
+        _requestedPreview = null;
+        _previewItem = page;
+        PreviewImage.Source = image;
+        PreviewIndicatorText.Text = string.Format(
+            ResourceLoader.GetString("PreviewIndicatorFormat"), page.Document.FileName, page.PageNumber, page.Document.PageCount);
+        PreviewOverlay.Visibility = Visibility.Visible;
+        RefreshPreviewState();
+    }
+
+    // ←/→ step through the whole grid, across documents, and stop at the ends rather than wrapping.
+    // Steps on from a page still rendering, so pressing → quickly twice moves two pages.
+    private async Task StepPreviewAsync(int delta)
+    {
+        if ((_requestedPreview ?? _previewItem) is { } from &&
+            ViewModel.FindPreviewablePage(from.Index, delta) is { } target)
+        {
+            await ShowPreviewAsync(target);
+        }
+    }
+
+    private void RefreshPreviewState()
+    {
+        if (_previewItem is null)
+        {
+            return;
+        }
+
+        PreviewCheckBox.IsChecked = _previewItem.IsChecked;
+        FitPreviewImage();
+    }
+
+    private void FitPreviewImage()
+    {
+        if (_previewItem is null || PreviewImage.Source is not BitmapImage image)
+        {
+            return;
+        }
+
+        // Zero, not negative, on the first open: the overlay hasn't been laid out yet, and its
+        // SizeChanged calls this again once it has.
+        var area = new Size(
+            Math.Max(0, PreviewOverlay.ActualWidth - PreviewImage.Margin.Left - PreviewImage.Margin.Right),
+            Math.Max(0, PreviewOverlay.ActualHeight - PreviewImage.Margin.Top - PreviewImage.Margin.Bottom));
+        double scale = RotatedFit.Scale(area, new Size(image.PixelWidth, image.PixelHeight), _previewItem.RotationDegrees);
+        PreviewImageTransform.Rotation = _previewItem.RotationDegrees;
+        PreviewImageTransform.ScaleX = scale;
+        PreviewImageTransform.ScaleY = scale;
+    }
+
+    private void PreviewOverlay_Tapped(object sender, TappedRoutedEventArgs e) => ClosePreview();
+
+    private void PreviewCloseButton_Click(object sender, RoutedEventArgs e) => ClosePreview();
+
+    private void PreviewRotateLeftButton_Click(object sender, RoutedEventArgs e) => RotatePreview(clockwise: false);
+
+    private void PreviewRotateRightButton_Click(object sender, RoutedEventArgs e) => RotatePreview(clockwise: true);
+
+    private void RotatePreview(bool clockwise)
+    {
+        if (_previewItem is not null)
+        {
+            ViewModel.Rotate([_previewItem], clockwise);
+            RefreshPreviewState();
+        }
+    }
+
+    private void PreviewCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewItem is not null)
+        {
+            ViewModel.SetPageChecked(_previewItem, PreviewCheckBox.IsChecked == true);
+        }
+    }
+
+    private void StopTappedPropagation(object sender, TappedRoutedEventArgs e) => e.Handled = true;
+
+    private void ClosePreview()
+    {
+        PreviewOverlay.Visibility = Visibility.Collapsed;
+        PreviewImage.Source = null;
+        _previewItem = null;
+        _requestedPreview = null;
+    }
+
+    // The preview overlay shows rotation and the include box itself, so it follows an undo too.
+    private void UndoLastChange()
+    {
+        ViewModel.Undo();
+        RefreshPreviewState();
+    }
+
+    private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        // Typing in the range or file-name box: R is a letter there, Ctrl+Z undoes the typing, and
+        // Enter in the range box applies the range.
+        if (e.OriginalSource is TextBox or PasswordBox)
+        {
+            return;
+        }
+
+        bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(CoreVirtualKeyStates.Down);
+        bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(CoreVirtualKeyStates.Down);
+        bool previewOpen = PreviewOverlay.Visibility == Visibility.Visible;
+
+        switch (e.Key)
+        {
+            case VirtualKey.Escape when previewOpen:
+                ClosePreview();
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Left when previewOpen:
+                _ = StepPreviewAsync(-1);
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Right when previewOpen:
+                _ = StepPreviewAsync(1);
+                e.Handled = true;
+                break;
+
+            case VirtualKey.R when previewOpen:
+                RotatePreview(clockwise: !shift);
+                e.Handled = true;
+                break;
+
+            case VirtualKey.R:
+                ViewModel.Rotate(PagesGridView.SelectedItems.OfType<PageItem>().ToList(), clockwise: !shift);
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Z when ctrl:
+                UndoLastChange();
+                e.Handled = true;
+                break;
+
+            // Not from a focused button or list box, where Enter already means "press this one".
+            case VirtualKey.Enter when e.OriginalSource is not (ButtonBase or ComboBox or ComboBoxItem):
+                _ = ExportThenOfferRatingAsync();
+                e.Handled = true;
+                break;
+        }
     }
 }

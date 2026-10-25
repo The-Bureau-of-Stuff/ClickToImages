@@ -88,6 +88,54 @@ public sealed class PdfPageRendererTests : IDisposable
         Assert.Equal((417u, 625u), (decoder.PixelWidth, decoder.PixelHeight));
     }
 
+    // Page 2's black square sits at its bottom-left; turned clockwise that corner goes to the top
+    // left, then the top right, then the bottom right.
+    [Theory]
+    [InlineData(90, 200u, 300u, 5, 5, 195, 295)]
+    [InlineData(180, 300u, 200u, 295, 5, 5, 195)]
+    [InlineData(270, 200u, 300u, 195, 295, 5, 5)]
+    public async Task RenderToFileAsync_Rotation_TurnsTheImageClockwise(
+        int degrees, uint expectedWidth, uint expectedHeight, int blackX, int blackY, int whiteX, int whiteY)
+    {
+        PdfPageRenderer renderer = await PdfPageRenderer.OpenAsync(pdfPath);
+        string output = Path.Combine(folder, "turned.png");
+
+        await renderer.RenderToFileAsync(2, new PageRenderSettings { Dpi = 72, RotationDegrees = degrees }, output);
+
+        BitmapDecoder decoder = await DecodeAsync(output);
+        Assert.Equal((expectedWidth, expectedHeight), (decoder.PixelWidth, decoder.PixelHeight));
+        Assert.Equal(0, (await PixelAsync(output, blackX, blackY))[2]);
+        Assert.Equal(255, (await PixelAsync(output, whiteX, whiteY))[2]);
+    }
+
+    // A render 2 px wide and 3 px tall too many, as the probe's rounding can give. The overshoot is
+    // on the unrotated right and bottom edges, so after a turn the crop must start past it.
+    [Theory]
+    [InlineData(0, 0u, 0u, 300u, 200u)]
+    [InlineData(90, 3u, 0u, 200u, 300u)]
+    [InlineData(180, 2u, 3u, 300u, 200u)]
+    [InlineData(270, 0u, 2u, 200u, 300u)]
+    public void CropBounds_CutsTheOvershootWhereverTheTurnCarriedIt(
+        int degrees, uint expectedX, uint expectedY, uint expectedWidth, uint expectedHeight)
+    {
+        BitmapBounds bounds = PdfPageRenderer.CropBounds(302, 203, 300, 200, degrees);
+
+        Assert.Equal((expectedX, expectedY, expectedWidth, expectedHeight), (bounds.X, bounds.Y, bounds.Width, bounds.Height));
+    }
+
+    [Fact]
+    public async Task RenderToStreamAsync_EncodesThePageIntoTheStream()
+    {
+        PdfPageRenderer renderer = await PdfPageRenderer.OpenAsync(pdfPath);
+        using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+
+        await renderer.RenderToStreamAsync(2, new PageRenderSettings { Dpi = 150, RotationDegrees = 90 }, stream);
+
+        BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
+        Assert.Equal(BitmapDecoder.PngDecoderId, decoder.DecoderInformation.CodecId);
+        Assert.Equal((417u, 625u), (decoder.PixelWidth, decoder.PixelHeight));
+    }
+
     [Theory]
     [InlineData(PageImageFormat.Jpeg)]
     [InlineData(PageImageFormat.Tiff)]
@@ -171,6 +219,25 @@ public sealed class PdfPageRendererTests : IDisposable
 
         Assert.Equal(before, SHA256.HashData(File.ReadAllBytes(pdfPath)));
         Assert.Equal(writtenBefore, File.GetLastWriteTimeUtc(pdfPath));
+    }
+
+    // Page 1 is portrait, page 2 landscape, page 3 landscape turned portrait by /Rotate. Off by
+    // more than a pixel means the renderer's own display scale went uncorrected or the long edge
+    // was taken from the wrong side.
+    [Theory]
+    [InlineData(1, 232, 300)]
+    [InlineData(2, 300, 200)]
+    [InlineData(3, 200, 300)]
+    public async Task RenderScaledPngAsync_FitsTheLongerEdgeToTheRequestedPixels(
+        int pageNumber, int expectedWidth, int expectedHeight)
+    {
+        PdfPageRenderer renderer = await PdfPageRenderer.OpenAsync(pdfPath);
+
+        byte[] bitmap = await renderer.RenderScaledPngAsync(pageNumber, 300);
+
+        BitmapDecoder decoder = await BitmapDecoder.CreateAsync(new MemoryStream(bitmap).AsRandomAccessStream());
+        Assert.InRange((int)decoder.PixelWidth, expectedWidth - 1, expectedWidth + 1);
+        Assert.InRange((int)decoder.PixelHeight, expectedHeight - 1, expectedHeight + 1);
     }
 
     [Fact]

@@ -22,6 +22,10 @@ public sealed class PdfPageRenderer
     private readonly PdfDocument document;
     private readonly SemaphoreSlim pageGate = new(1, 1);
 
+    // Measured on the first RenderScaledPngAsync and reused: a probe per thumbnail would double the
+    // renders a 200-page grid costs. Only read and written under pageGate.
+    private double? scaledRenderScale;
+
     private PdfPageRenderer(PdfDocument document)
     {
         this.document = document;
@@ -30,11 +34,15 @@ public sealed class PdfPageRenderer
     public int PageCount => (int)document.PageCount;
 
     // GetFileFromPathAsync + LoadFromFileAsync open the file for reading only; the source PDF is
-    // never written (spec §10).
-    public static async Task<PdfPageRenderer> OpenAsync(string pdfPath)
+    // never written (spec §10). The password goes to Windows.Data.Pdf and nowhere else: this class
+    // doesn't keep it (spec §10). PdfOpenFailures says what a failure means.
+    public static async Task<PdfPageRenderer> OpenAsync(string pdfPath, string? password = null)
     {
         StorageFile file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(pdfPath));
-        return new PdfPageRenderer(await PdfDocument.LoadFromFileAsync(file));
+        PdfDocument document = password is null
+            ? await PdfDocument.LoadFromFileAsync(file)
+            : await PdfDocument.LoadFromFileAsync(file, password);
+        return new PdfPageRenderer(document);
     }
 
     /// <summary>
@@ -67,8 +75,25 @@ public sealed class PdfPageRenderer
     /// <see cref="PixelSize"/> for the requested DPI, overwriting the file. One page is held in
     /// memory at a time. On any failure, cancellation included, the partial file is deleted.
     /// </summary>
-    public async Task RenderToFileAsync(
-        int pageNumber, PageRenderSettings settings, string outputPath, CancellationToken cancellationToken = default)
+    public Task RenderToFileAsync(
+        int pageNumber, PageRenderSettings settings, string outputPath, CancellationToken cancellationToken = default) =>
+        RenderExactThenAsync(
+            pageNumber, settings, bitmap => WriteEncodedAsync(bitmap, settings, outputPath, cancellationToken),
+            cancellationToken);
+
+    /// <summary>
+    /// As <see cref="RenderToFileAsync"/>, but encoded into <paramref name="output"/>: the
+    /// clipboard's copy of a page, which never touches the disk.
+    /// </summary>
+    public Task RenderToStreamAsync(
+        int pageNumber, PageRenderSettings settings, IRandomAccessStream output,
+        CancellationToken cancellationToken = default) =>
+        RenderExactThenAsync(
+            pageNumber, settings, bitmap => EncodeAsync(bitmap, settings, output, cancellationToken), cancellationToken);
+
+    private async Task RenderExactThenAsync(
+        int pageNumber, PageRenderSettings settings, Func<SoftwareBitmap, Task> encode,
+        CancellationToken cancellationToken)
     {
         if (settings.TransparentBackground && !settings.Format.SupportsTransparency())
         {
@@ -81,7 +106,7 @@ public sealed class PdfPageRenderer
         {
             using PdfPage page = document.GetPage(pageIndex);
             using SoftwareBitmap bitmap = await RenderExactAsync(page, settings, cancellationToken);
-            await WriteEncodedAsync(bitmap, settings, outputPath, cancellationToken);
+            await encode(bitmap);
         }
         finally
         {
@@ -90,6 +115,53 @@ public sealed class PdfPageRenderer
             // A4 pages piled up at ~150 MB each to over 1 GB; spec §5 allows 600 MB and one page.
             GC.Collect();
             GC.WaitForPendingFinalizers();
+            pageGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Renders one page (1-based) small, for the page grid and the preview overlay, and returns it
+    /// as encoded PNG bytes for the UI to decode. PNG, not the cheaper-to-encode BMP: WinUI's
+    /// BitmapImage keeps its encoded source alive beside the pixels, and with BMP that doubled the
+    /// grid's memory (a 200-page scan peaked at 663 MB against spec §5's 600; 524 MB as PNG, no
+    /// slower). Its longer edge is
+    /// <paramref name="longEdgePixels"/>, give or take a pixel; no exact DPI is promised, so unlike
+    /// <see cref="RenderToFileAsync"/> it has no crop and no forced GC, which a 200-page grid
+    /// cannot afford per page. Still serialised through the page gate.
+    /// </summary>
+    public async Task<byte[]> RenderScaledPngAsync(
+        int pageNumber, uint longEdgePixels, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(longEdgePixels);
+        uint pageIndex = PageIndex(pageNumber);
+        await pageGate.WaitAsync(cancellationToken);
+        try
+        {
+            using PdfPage page = document.GetPage(pageIndex);
+            scaledRenderScale ??= await MeasureRenderScaleAsync(page, cancellationToken);
+            double longEdgeViewUnits = longEdgePixels / scaledRenderScale.Value;
+
+            // Setting only one destination dimension keeps the page's aspect ratio.
+            var options = new PdfPageRenderOptions { BitmapEncoderId = BitmapEncoder.PngEncoderId };
+            if (page.Size.Width >= page.Size.Height)
+            {
+                options.DestinationWidth = (uint)Math.Max(1, Math.Round(longEdgeViewUnits));
+            }
+            else
+            {
+                options.DestinationHeight = (uint)Math.Max(1, Math.Round(longEdgeViewUnits));
+            }
+
+            using var rendered = new InMemoryRandomAccessStream();
+            await page.RenderToStreamAsync(rendered, options).AsTask(cancellationToken);
+            var bytes = new byte[rendered.Size];
+            using DataReader reader = new(rendered.GetInputStreamAt(0));
+            await reader.LoadAsync((uint)rendered.Size).AsTask(cancellationToken);
+            reader.ReadBytes(bytes);
+            return bytes;
+        }
+        finally
+        {
             pageGate.Release();
         }
     }
@@ -126,7 +198,11 @@ public sealed class PdfPageRenderer
                 $"the renderer did not scale by the probed {renderScale}.");
         }
 
-        var crop = new BitmapTransform { Bounds = new BitmapBounds { Width = width, Height = height } };
+        var crop = new BitmapTransform
+        {
+            Rotation = ToBitmapRotation(settings.RotationDegrees),
+            Bounds = CropBounds(decoder.PixelWidth, decoder.PixelHeight, width, height, settings.RotationDegrees),
+        };
         BitmapAlphaMode alphaMode = settings.TransparentBackground ? BitmapAlphaMode.Straight : BitmapAlphaMode.Ignore;
         SoftwareBitmap bitmap = await decoder.GetSoftwareBitmapAsync(
             BitmapPixelFormat.Bgra8, alphaMode, crop, ExifOrientationMode.IgnoreExifOrientation,
@@ -145,6 +221,31 @@ public sealed class PdfPageRenderer
         return (double)decoder.PixelWidth / ScaleProbeWidth;
     }
 
+    /// <summary>
+    /// BitmapTransform rotates before it crops, so the bounds are in rotated coordinates. The
+    /// render's overshoot sits on the unrotated right and bottom edges; wherever the rotation
+    /// carries those edges, the crop is offset to cut them off there rather than cutting real
+    /// page off the far side.
+    /// </summary>
+    internal static BitmapBounds CropBounds(
+        uint renderedWidth, uint renderedHeight, uint width, uint height, int rotationDegrees) => rotationDegrees switch
+    {
+        0 => new BitmapBounds { Width = width, Height = height },
+        90 => new BitmapBounds { X = renderedHeight - height, Width = height, Height = width },
+        180 => new BitmapBounds { X = renderedWidth - width, Y = renderedHeight - height, Width = width, Height = height },
+        270 => new BitmapBounds { Y = renderedWidth - width, Width = height, Height = width },
+        _ => throw new ArgumentOutOfRangeException(nameof(rotationDegrees), rotationDegrees, null),
+    };
+
+    private static BitmapRotation ToBitmapRotation(int rotationDegrees) => rotationDegrees switch
+    {
+        0 => BitmapRotation.None,
+        90 => BitmapRotation.Clockwise90Degrees,
+        180 => BitmapRotation.Clockwise180Degrees,
+        270 => BitmapRotation.Clockwise270Degrees,
+        _ => throw new ArgumentOutOfRangeException(nameof(rotationDegrees), rotationDegrees, null),
+    };
+
     // Internal so a test can reach the delete-on-failure path: through RenderToFileAsync, a
     // cancelled token stops at the gate before any file exists. The stream must stay inside the
     // try, so it is closed before the delete; hoisted out, the delete hits a sharing violation.
@@ -155,17 +256,23 @@ public sealed class PdfPageRenderer
         {
             await using var fileStream = new FileStream(outputPath, FileMode.Create, FileAccess.ReadWrite);
             using IRandomAccessStream output = fileStream.AsRandomAccessStream();
-            BitmapEncoder encoder = settings.Format == PageImageFormat.Jpeg
-                ? await BitmapEncoder.CreateAsync(settings.Format.EncoderId(), output, JpegOptions(settings.JpegQuality))
-                : await BitmapEncoder.CreateAsync(settings.Format.EncoderId(), output);
-            encoder.SetSoftwareBitmap(bitmap);
-            await encoder.FlushAsync().AsTask(cancellationToken);
+            await EncodeAsync(bitmap, settings, output, cancellationToken);
         }
         catch
         {
             File.Delete(outputPath);
             throw;
         }
+    }
+
+    private static async Task EncodeAsync(
+        SoftwareBitmap bitmap, PageRenderSettings settings, IRandomAccessStream output, CancellationToken cancellationToken)
+    {
+        BitmapEncoder encoder = settings.Format == PageImageFormat.Jpeg
+            ? await BitmapEncoder.CreateAsync(settings.Format.EncoderId(), output, JpegOptions(settings.JpegQuality))
+            : await BitmapEncoder.CreateAsync(settings.Format.EncoderId(), output);
+        encoder.SetSoftwareBitmap(bitmap);
+        await encoder.FlushAsync().AsTask(cancellationToken);
     }
 
     private static BitmapPropertySet JpegOptions(int quality) => new()

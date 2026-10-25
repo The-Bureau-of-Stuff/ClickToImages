@@ -25,4 +25,9 @@
     <ProjectReference Include="..\..\src\ClickToImages.App\ClickToImages.App.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The view model tests open real PDFs; one generator for both test projects. -->
+    <Compile Include="..\ClickToImages.Core.Tests\TestPdf.cs" Link="TestPdf.cs" />
+  </ItemGroup>
+
 </Project>

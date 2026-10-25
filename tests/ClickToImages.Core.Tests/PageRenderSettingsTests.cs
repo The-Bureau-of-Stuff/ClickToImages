@@ -22,4 +22,13 @@ public class PageRenderSettingsTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new PageRenderSettings { Dpi = dpi, JpegQuality = quality });
     }
+
+    [Theory]
+    [InlineData(-90)]
+    [InlineData(45)]
+    [InlineData(360)]
+    public void RotationOtherThanAQuarterTurnStep_ThrowsOnConstruction(int degrees)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PageRenderSettings { RotationDegrees = degrees });
+    }
 }

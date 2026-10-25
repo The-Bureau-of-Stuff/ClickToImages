@@ -1,0 +1,151 @@
+using ClickToImages.Core.Rendering;
+
+namespace ClickToImages.Core.Export;
+
+// RotationDegrees is clockwise, applied to the image only.
+public sealed record PageExport(PdfPageRenderer Renderer, int PageNumber, int RotationDegrees, string OutputPath);
+
+public static class PageExporter
+{
+    /// <summary>
+    /// Renders every page to a temp file beside its target, and only once all of them have
+    /// rendered moves each into place. So a cancelled or failed export leaves no partial output
+    /// (spec §5) and every file the user had as it was: the temps are deleted, any file already
+    /// replaced is put back, and any output folder this export created that is left empty is
+    /// removed. Pages render one at a time, which is all spec §5's memory budget allows at 600 DPI.
+    /// Existing files at the targets are replaced on success; asking first is the caller's job.
+    /// </summary>
+    /// <param name="progress">The number of pages rendered so far, after each page.</param>
+    public static async Task ExportAsync(
+        IReadOnlyList<PageExport> pages, PageRenderSettings settings, IProgress<int>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (FirstDuplicatePath(pages.Select(page => page.OutputPath)) is { } duplicate)
+        {
+            throw new ArgumentException($"Two pages would both be saved as {duplicate}.", nameof(pages));
+        }
+
+        List<string> createdFolders = [];
+        var tempPaths = new List<string>(pages.Count);
+        try
+        {
+            foreach (string folder in pages.Select(page => Path.GetDirectoryName(page.OutputPath)!).Distinct())
+            {
+                if (!Directory.Exists(folder))
+                {
+                    Directory.CreateDirectory(folder);
+                    createdFolders.Add(folder);
+                }
+            }
+
+            foreach (PageExport page in pages)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string tempPath = $"{page.OutputPath}.{Guid.NewGuid():N}.tmp";
+                tempPaths.Add(tempPath);
+                await page.Renderer.RenderToFileAsync(
+                    page.PageNumber, settings with { RotationDegrees = page.RotationDegrees }, tempPath,
+                    cancellationToken);
+                progress?.Report(tempPaths.Count);
+            }
+
+            // Not cancellable: a few renames, and stopping halfway would leave a mix of old and new.
+            MoveIntoPlace(pages, tempPaths);
+        }
+        catch
+        {
+            DeleteLeftovers(tempPaths, createdFolders);
+            throw;
+        }
+    }
+
+    // Each existing target is moved aside before its temp takes its place, so when any rename
+    // fails (a target open in an image viewer that doesn't share delete, say) every file already
+    // replaced can be put back. A target that can't be moved aside fails before it is touched.
+    private static void MoveIntoPlace(IReadOnlyList<PageExport> pages, List<string> tempPaths)
+    {
+        var placed = new List<(string Target, string? Backup)>(pages.Count);
+        try
+        {
+            for (int i = 0; i < pages.Count; i++)
+            {
+                string target = pages[i].OutputPath;
+                string? backup = null;
+                if (File.Exists(target))
+                {
+                    backup = $"{target}.{Guid.NewGuid():N}.bak";
+                    File.Move(target, backup);
+                }
+
+                // Recorded before the temp moves, so a failure of that move still restores the backup.
+                placed.Add((target, backup));
+                File.Move(tempPaths[i], target);
+            }
+        }
+        catch
+        {
+            foreach ((string target, string? backup) in placed)
+            {
+                TryDelete(() =>
+                {
+                    File.Delete(target);
+                    if (backup is not null)
+                    {
+                        File.Move(backup, target);
+                    }
+                });
+            }
+
+            throw;
+        }
+
+        foreach ((_, string? backup) in placed)
+        {
+            if (backup is not null)
+            {
+                TryDelete(() => File.Delete(backup));
+            }
+        }
+    }
+
+    // Case-insensitive, as NTFS is: report-P1.png and report-p1.png are one file.
+    public static string? FirstDuplicatePath(IEnumerable<string> outputPaths)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return outputPaths.Select(Path.GetFullPath).FirstOrDefault(path => !seen.Add(path));
+    }
+
+    // A temp that was already moved is simply gone (File.Delete ignores a missing file), so this is
+    // safe after a failed move too. A leftover that won't delete or restore (a virus scanner
+    // holding it, say) is left rather than thrown, so the export's own failure is the one the
+    // caller sees.
+    private static void DeleteLeftovers(List<string> tempPaths, List<string> createdFolders)
+    {
+        foreach (string tempPath in tempPaths)
+        {
+            TryDelete(() => File.Delete(tempPath));
+        }
+
+        foreach (string folder in createdFolders)
+        {
+            TryDelete(() =>
+            {
+                if (!Directory.EnumerateFileSystemEntries(folder).Any())
+                {
+                    Directory.Delete(folder);
+                }
+            });
+        }
+    }
+
+    private static void TryDelete(Action delete)
+    {
+        try
+        {
+            delete();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+}
