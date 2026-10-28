@@ -429,20 +429,45 @@ Certification Kit.
 
 - [ ] Selecting one or more PDFs shows **Export pages as images** in the Win11 main context menu
 - [ ] Menu entry hidden when the selection contains no PDF
-- [ ] A folder selection expands non-recursively to the PDFs inside it
-- [ ] A 200-page document loads and displays thumbnails within the §5 budget
-- [ ] Odd / even / range selection produce exactly the expected page sets
-- [ ] Exported page dimensions match the requested DPI to within one pixel
+- [x] A folder selection expands non-recursively to the PDFs inside it (0.7.0 MSIX's DLL, Invoke
+  called directly: folder with a.pdf, B.PDF, .txt, .png and Sub\deep.pdf listed a.pdf and B.PDF,
+  skipped the .txt and .png, left out deep.pdf; folder + file mixes merged; 2026-10-28)
+- [ ] A 200-page document loads and displays thumbnails within the §5 budget (installed 0.7.0,
+  2026-10-28, 200-page A4 300-DPI scan at 52 MB: first 30 by ~3.0 s, all 200 by 11.6 s, both in
+  budget, but peak working set 607-616 MB against 600 and window visible 626-637 ms against 500.
+  At 90 MB: 687 MB peak; at 350 MB: 1.19 GB peak and tiles 187-200 still loading at 12 s)
+- [x] Odd / even / range selection produce exactly the expected page sets (0.7.0 view model,
+  15- and 4-page PDFs: odd, even, invert, `1-4, 7, 12-`, `14-` exact; 7 bad ranges rejected
+  unchanged; `2, 5-6` exported exactly those 4 files, 2026-10-28)
+- [x] Exported page dimensions match the requested DPI to within one pixel (0.7.0 Core: 6 page
+  sizes incl. /Rotate 90 and 270, at 96/150/300/600 PNG and 150 JPEG/TIFF, 36 files all exact,
+  file DPI matches, 2026-10-28)
 - [ ] 150 DPI output of a text page is comfortably readable at 100% zoom
 - [x] Transparent-background PNG has genuine alpha, and the toggle is disabled for JPEG/TIFF
-- [ ] Rotation applies to output and never modifies the source PDF
+- [x] Rotation applies to output and never modifies the source PDF (0.7.0 view model + exporter:
+  90/180/270 gave swapped sizes and the corner mark where expected; source SHA-256 unchanged,
+  reopens upright, 2026-10-28)
 - [x] A password-protected PDF prompts once, and a refused password skips that document only
-- [ ] Multi-document export names files without collision across source documents
+- [ ] Multi-document export names files without collision across source documents (fails
+  2026-10-28: X\report.pdf and Y\report.pdf to one chosen folder are refused, "Two pages would both
+  be saved as …\report-p1.png"; subfolder and beside-PDF locations named all 17 pages apart)
 - [x] Copy-to-clipboard pastes into Word, Paint and Outlook
 - [x] Export is cancellable and leaves no partial files
-- [ ] Source PDFs are byte-identical after every operation
-- [ ] A corrupt PDF produces a per-document error, not a crash
-- [ ] Package declares no network capability, and the code calls no networking API
+- [x] Source PDFs are byte-identical after every operation (0.7.0 code: 20 PDFs SHA-256 and
+  mtime unchanged after open, thumbnails, export at all DPIs/formats, rotation, corrupt-set load
+  and shell-extension GetState/Invoke; and after an RC4 PDF was opened with no, empty, wrong,
+  user and owner passwords and pages were rendered through the clipboard's `RenderToStreamAsync`
+  path, 2026-10-28)
+- [x] A corrupt PDF produces a per-document error, not a crash (installed 0.7.0, 2026-10-28:
+  empty, random, HTML and truncated PDFs each showed "Couldn't open this PDF." under their own
+  header beside the good one's thumbnails; a broken-xref one was repaired and opened; closed
+  normally. 0.7.0 view model: the good pages still exported)
+- [x] Package declares no network capability, and the code calls no networking API (0.7.0 MSIX:
+  manifest capabilities `runFullTrust` only; metadata of App, Core, Bureau.Common and
+  CommunityToolkit.Mvvm has no System.Net, Windows.Web or Windows.Networking reference, P/Invoke
+  only kernel32, shlwapi, dwmapi; shell extension and app exe import no socket/HTTP DLL; only
+  WindowsAppSDK's unreferenced OAuth projection touches Windows.Web.Http; `LaunchUriAsync` hands
+  Store and mailto links to other apps, 2026-10-28)
 - [ ] Passes Windows App Certification Kit
 
 ---
