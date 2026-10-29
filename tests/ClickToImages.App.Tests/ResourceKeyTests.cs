@@ -8,7 +8,7 @@ namespace ClickToImages.App.Tests;
 // instead. Ported from Bureau.Common's ResourceKeyTests.
 public partial class ResourceKeyTests
 {
-    private static readonly string AppDirectory = FindAppDirectory();
+    internal static readonly string AppDirectory = FindAppDirectory();
 
     private static readonly HashSet<string> ReswKeys = XDocument
         .Load(Path.Combine(AppDirectory, "Strings", "en-us", "Resources.resw"))

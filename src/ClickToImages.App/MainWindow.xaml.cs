@@ -157,29 +157,19 @@ public sealed partial class MainWindow : Window
     // something new was skipped, so a row the user closed stays closed while they add PDFs that load.
     private void RefreshSkippedMessage()
     {
-        List<string> names = [.. _skippedNames, .. ViewModel.SkippedDocuments.Select(DescribeSkipped)];
-        if (names.Count == _skippedCountShown)
+        int count = _skippedNames.Count + ViewModel.SkippedDocuments.Count;
+        if (count == _skippedCountShown)
         {
             return;
         }
 
-        _skippedCountShown = names.Count;
+        _skippedCountShown = count;
 
         Messages.Show(
             SkippedMessageKey,
             MessageSeverity.Warning,
-            string.Format(ResourceLoader.GetString("SkippedFilesFormat"), names.Count, string.Join(", ", names)));
+            SkippedMessage.Format(_skippedNames, ViewModel.SkippedDocuments, ResourceLoader.GetString));
     }
-
-    private static string DescribeSkipped(SkippedDocument document) => string.Format(
-        document.Reason switch
-        {
-            SkipReason.NoPasswordGiven => ResourceLoader.GetString("SkippedNoPasswordFormat"),
-            SkipReason.WrongPassword => ResourceLoader.GetString("SkippedWrongPasswordFormat"),
-            SkipReason.AlreadyAdded => ResourceLoader.GetString("SkippedAlreadyAddedFormat"),
-            _ => ResourceLoader.GetString("SkippedUnsupportedEncryptionFormat"),
-        },
-        document.FileName);
 
     // One prompt per protected PDF; the view model opens it with what comes back and keeps
     // nothing. The box is cleared straight away, so the password doesn't sit in the control

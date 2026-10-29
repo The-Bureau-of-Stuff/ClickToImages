@@ -231,9 +231,17 @@
     <value>already added: {0}</value>
     <comment>{0} = PDF file name. A PDF that is already in the list, so it wasn't added a second time.</comment>
   </data>
-  <data name="SkippedFilesFormat" xml:space="preserve">
-    <value>{0} item(s) skipped: {1}</value>
-    <comment>{0} = count, {1} = comma-separated file names</comment>
+  <data name="SkippedOneFormat" xml:space="preserve">
+    <value>Skipped {0}</value>
+    <comment>{0} = the one skipped file name, with its reason in brackets for a protected PDF, e.g. "locked.pdf (wrong password)"</comment>
+  </data>
+  <data name="SkippedAlreadyAddedOneFormat" xml:space="preserve">
+    <value>Skipped {0}: already added</value>
+    <comment>{0} = PDF file name. The only skipped item is a PDF already in the list.</comment>
+  </data>
+  <data name="SkippedManyFormat" xml:space="preserve">
+    <value>{0} files skipped: {1}</value>
+    <comment>{0} = count, always 2 or more; {1} = comma-separated file names. Never used for one item.</comment>
   </data>
   <data name="LaunchListUnreadableMessage" xml:space="preserve"><value>The files chosen in File Explorer couldn't be read. Try right-clicking them again.</value></data>
   <data name="UnexpectedErrorMessage" xml:space="preserve"><value>Something unexpected happened. Details were saved to a local log — see About &gt; Diagnostics.</value></data>
