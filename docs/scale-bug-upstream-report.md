@@ -1,9 +1,6 @@
 # Upstream report: window shows a stale frame and redraws at the wrong scale after moving to a monitor with a different scale
 
-Ready to post to [microsoft/microsoft-ui-xaml](https://github.com/microsoft/microsoft-ui-xaml/issues)
-once the screen and GPU placeholders are filled. Repro project: `tools/ScaleRepro` in this repo. The inline project
-below is that baseline trimmed of its test switches; the trimmed form itself hasn't been built, so
-build it once (or zip `tools/ScaleRepro`) before posting.
+Posted 2026-10-29 as https://github.com/microsoft/microsoft-ui-xaml/issues/12464.
 
 ---
 
@@ -35,8 +32,8 @@ It reproduces on stable 2.3.1 and 2.6.4.
 
 ## Steps to reproduce
 
-1. Two monitors with different scales: monitor 1 at **[SCALE 1, e.g. 150%]**
-   (**[RESOLUTION 1]**), monitor 2 at **[SCALE 2, e.g. 100%]** (**[RESOLUTION 2]**).
+1. Two monitors with different scales: monitor 1 at 150%
+   2560x1600, monitor 2 at 100% 1920x1080.
 2. Build and run the project below (unpackaged and framework-dependent; the self-contained build
    behaves the same).
 3. With the window on monitor 1, change the ComboBox from PNG to TIFF.
@@ -54,7 +51,10 @@ and wrong glyphs. Moving the window back to monitor 1 shows TIFF and draws corre
 ## Environment
 
 - Windows 11 Pro **10.0.26300** (Insider build).
-- Graphics: **[GPU model and driver version; whether both monitors are on the same adapter]**.
+- Screen 1 (main): 2560x1600 @ 150% scale — Intel Graphics (Intel Core Ultra 7 255HX Processor), driver 32.0.101.9150
+- Screen 2: 1920x1080 @ 100% scale — NVIDIA GeForce RTX 3070 Mobile 8GB, driver 32.0.16.1714
+- The two screens are driven by different GPUs (hybrid laptop: the Intel iGPU drives screen 1 and
+  the NVIDIA dGPU drives screen 2).
 - Windows App SDK **2.3.1** (Microsoft.WindowsAppSDK and Microsoft.WindowsAppSDK.Runtime 2.3.1;
   WinUI component 2.3.0, InteractiveExperiences 2.1.3). Framework-dependent and self-contained.
 - Also reproduces on **2.6.4** self-contained (all components 2.6.4).
