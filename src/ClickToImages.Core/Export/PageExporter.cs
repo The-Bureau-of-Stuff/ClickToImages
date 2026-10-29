@@ -29,9 +29,9 @@ public static class PageExporter
         IReadOnlyList<PageExport> pages, PageRenderSettings settings, IProgress<int>? progress,
         CancellationToken cancellationToken)
     {
-        if (FirstDuplicatePath(pages.Select(page => page.OutputPath)) is { } duplicate)
+        if (FirstSharedOutputPath(pages) is { } shared)
         {
-            throw new ArgumentException($"Two pages would both be saved as {duplicate}.", nameof(pages));
+            throw new ArgumentException($"Two pages would both be saved as {shared.Path}.", nameof(pages));
         }
 
         List<string> createdFolders = [];
@@ -117,11 +117,22 @@ public static class PageExporter
         }
     }
 
-    // Case-insensitive, as NTFS is: report-P1.png and report-p1.png are one file.
-    public static string? FirstDuplicatePath(IEnumerable<string> outputPaths)
+    // The one definition of "same output path", for FindNameClash's advice and ExportAsync's guard
+    // alike. Case-insensitive, as NTFS is: report-P1.png and report-p1.png are one file.
+    private static (string Path, PageExport First, PageExport Second)? FirstSharedOutputPath(
+        IReadOnlyList<PageExport> pages)
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        return outputPaths.Select(Path.GetFullPath).FirstOrDefault(path => !seen.Add(path));
+        var firstByPath = new Dictionary<string, PageExport>(StringComparer.OrdinalIgnoreCase);
+        foreach (PageExport page in pages)
+        {
+            string path = Path.GetFullPath(page.OutputPath);
+            if (!firstByPath.TryAdd(path, page))
+            {
+                return (path, firstByPath[path], page);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -133,27 +144,20 @@ public static class PageExporter
     /// </summary>
     public static NameClash? FindNameClash(IReadOnlyList<PageExport> pages, FileNamePattern pattern)
     {
-        var firstByPath = new Dictionary<string, PageExport>(StringComparer.OrdinalIgnoreCase);
-        foreach (PageExport page in pages)
+        if (FirstSharedOutputPath(pages) is not { } shared)
         {
-            string path = Path.GetFullPath(page.OutputPath);
-            if (firstByPath.TryAdd(path, page))
-            {
-                continue;
-            }
-
-            // A PDF has one renderer, so sharing it means sharing the PDF.
-            bool samePdf = ReferenceEquals(firstByPath[path].Renderer, page.Renderer);
-            NameClashFix fix = (samePdf, pattern) switch
-            {
-                (true, { NumbersPages: false }) => NameClashFix.AddPage,
-                (false, { NamesDocument: false }) => NameClashFix.AddName,
-                _ => NameClashFix.Reword,
-            };
-            return new NameClash(path, fix);
+            return null;
         }
 
-        return null;
+        // A PDF has one renderer, so sharing it means sharing the PDF.
+        bool samePdf = ReferenceEquals(shared.First.Renderer, shared.Second.Renderer);
+        NameClashFix fix = (samePdf, pattern) switch
+        {
+            (true, { NumbersPages: false }) => NameClashFix.AddPage,
+            (false, { NamesDocument: false }) => NameClashFix.AddName,
+            _ => NameClashFix.Reword,
+        };
+        return new NameClash(shared.Path, fix);
     }
 
     // A temp that was already moved is simply gone (File.Delete ignores a missing file), so this is

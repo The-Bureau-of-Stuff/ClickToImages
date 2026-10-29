@@ -30,8 +30,6 @@ public sealed partial class DocumentGroup : ObservableObject
 
     public bool HasFailed => Renderer is null;
 
-    // Kept whole for MainWindow to log; the view model has no log of its own, so its tests don't
-    // write to the real log folder.
     public Exception? OpenFailure { get; }
 
     // The system's reason, when it gives one: a corrupt PDF fails with an empty message.

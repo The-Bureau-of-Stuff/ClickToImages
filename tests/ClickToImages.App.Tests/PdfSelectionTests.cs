@@ -38,6 +38,17 @@ public sealed class PdfSelectionTests : IDisposable
         Assert.Equal(["photos"], selection.SkippedNames);
     }
 
+    // A folder path ending in \ would otherwise be skipped with a blank name.
+    [Fact]
+    public void FolderWithTrailingSeparator_IsSkippedByItsOwnName()
+    {
+        string photos = Touch("photos", "cat.jpg");
+
+        PdfSelection selection = PdfSelection.Expand([photos + Path.DirectorySeparatorChar]);
+
+        Assert.Equal(["photos"], selection.SkippedNames);
+    }
+
     [Fact]
     public void LooseFiles_PdfsKept_OthersSkipped_InTheOrderGiven()
     {

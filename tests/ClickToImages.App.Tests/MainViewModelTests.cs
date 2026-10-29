@@ -87,6 +87,43 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal([SkipReason.AlreadyAdded], viewModel.SkippedDocuments.Select(skipped => skipped.Reason));
     }
 
+    // A batch holding a removed PDF is loading when the user undoes the removal. Here the undo
+    // runs during the batch's password prompt for locked.pdf, which sorts before x.pdf.
+    [Fact]
+    public async Task LoadAsync_UndoMidBatchRestoresAPdfTheBatchHolds_OpensItOnce()
+    {
+        string locked = Path.Combine(_folder, "locked.pdf");
+        TestPdf.WriteEncrypted(locked, "secret", "owner", (200, 300, 0));
+        string x = WritePdf("x.pdf", 1);
+        MainViewModel viewModel = null!;
+        viewModel = new MainViewModel(_ =>
+        {
+            viewModel.Undo();
+            return Task.FromResult<string?>(null);
+        });
+        await viewModel.LoadAsync([x]);
+        viewModel.RemoveDocument(viewModel.Documents[0]);
+
+        await viewModel.LoadAsync([locked, x]);
+
+        Assert.Equal(["x.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Contains(new SkippedDocument("x.pdf", SkipReason.AlreadyAdded), viewModel.SkippedDocuments);
+    }
+
+    [Fact]
+    public async Task LoadAsync_PdfThatWontOpen_IsReportedOnce()
+    {
+        string corrupt = Path.Combine(_folder, "broken.pdf");
+        File.WriteAllText(corrupt, "not a PDF at all");
+        List<string> reported = [];
+        var viewModel = new MainViewModel(openFailed: (path, _) => reported.Add(path));
+
+        await viewModel.LoadAsync([corrupt, WritePdf("good.pdf", 1)]);
+        await viewModel.LoadAsync([WritePdf("later.pdf", 1)]);
+
+        Assert.Equal([corrupt], reported);
+    }
+
     // The rating prompt rule: dropping a PDF twice is no failure, so it mustn't hold the prompt back.
     [Fact]
     public async Task HasLoadProblems_OnlyADuplicateSkipped_IsFalse()

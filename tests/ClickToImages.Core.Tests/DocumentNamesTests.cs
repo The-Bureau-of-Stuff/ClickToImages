@@ -51,9 +51,9 @@ public class DocumentNamesTests
         IReadOnlyList<string> names = DocumentNames.Distinguish(
             [(@"C:\X\report.pdf", Out), (@"C:\Y\report.pdf", Out)]);
 
-        IEnumerable<string> paths = names.SelectMany(name => Enumerable.Range(1, 3)
-            .Select(page => Path.Combine(Out, pattern.FileName(name, page, 3, 150, PageImageFormat.Png))));
+        List<string> paths = names.SelectMany(name => Enumerable.Range(1, 3)
+            .Select(page => Path.Combine(Out, pattern.FileName(name, page, 3, 150, PageImageFormat.Png)))).ToList();
 
-        Assert.Null(PageExporter.FirstDuplicatePath(paths));
+        Assert.Equal(6, paths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
     }
 }

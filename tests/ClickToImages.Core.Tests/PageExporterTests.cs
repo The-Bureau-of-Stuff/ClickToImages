@@ -126,14 +126,6 @@ public sealed class PageExporterTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
-    [Fact]
-    public void FirstDuplicatePath_IgnoresCase_AndNullWhenAllDiffer()
-    {
-        Assert.Equal(@"C:\out\a.png", PageExporter.FirstDuplicatePath([@"C:\out\a.png", @"C:\out\b.png", @"C:\OUT\A.PNG"]),
-            StringComparer.OrdinalIgnoreCase);
-        Assert.Null(PageExporter.FirstDuplicatePath([@"C:\out\a.png", @"C:\out\b.png"]));
-    }
-
     // The guard ExportAsync keeps for a caller that skipped FindNameClash.
     [Fact]
     public async Task ExportAsync_RefusesTwoPagesWithOnePath_BeforeWritingAnything()

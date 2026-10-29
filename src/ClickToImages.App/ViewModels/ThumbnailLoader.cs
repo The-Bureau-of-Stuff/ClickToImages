@@ -13,12 +13,7 @@ internal sealed class ThumbnailLoader
     private readonly IReadOnlyList<PageItem> _pages;
     private readonly ThumbnailScheduler _scheduler;
 
-    // The pages in the grid at the last Refresh, and those of them still owed a render. A removed
-    // PDF's pages are dropped from both, so nothing here keeps it (and its renderer) alive once its
-    // undo step goes; if an undo brings it back, its pages are new again, and only the ones whose
-    // first render never finished (IsLoading) are queued.
-    private readonly HashSet<PageItem> _known = [];
-    private readonly HashSet<PageItem> _unrendered = [];
+    private readonly UnrenderedPages<PageItem> _unrendered = new();
 
     // Rendered at the display's real pixel density so thumbnails aren't upscaled and blurred on a
     // 150%-scaled screen.
@@ -35,14 +30,9 @@ internal sealed class ThumbnailLoader
     // and the queue is rebuilt at the pages' current indexes.
     public void Refresh()
     {
-        foreach (PageItem page in _pages.Where(page => _known.Add(page) && page.IsLoading))
-        {
-            _unrendered.Add(page);
-        }
-
-        _known.IntersectWith(_pages);
-        _unrendered.IntersectWith(_pages);
-        _scheduler.Replace(_unrendered.Select(page => (page.Index, page.Document.Id)));
+        // IsLoading stays true until a page's first render finishes.
+        _unrendered.Sync(_pages, page => page.IsLoading);
+        _scheduler.Replace(_unrendered.Owed.Select(page => (page.Index, page.Document.Id)));
     }
 
     public void SetVisibleRange(int firstVisibleIndex, int lastVisibleIndex) =>
@@ -58,13 +48,13 @@ internal sealed class ThumbnailLoader
         }
 
         _rasterizationScale = rasterizationScale;
-        _unrendered.UnionWith(_known);
+        _unrendered.OweAll();
         Refresh();
     }
 
     private async Task RenderThumbnailAsync(PageItem page)
     {
-        _unrendered.Remove(page);
+        _unrendered.Rendered(page);
 
         // The page's longer edge, at most, fills the tile's longer side.
         double longEdgeDips = Math.Max(PageItem.ThumbnailArea.Width, PageItem.ThumbnailArea.Height);

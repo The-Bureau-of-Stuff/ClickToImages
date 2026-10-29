@@ -36,7 +36,7 @@ public sealed partial class MainWindow : Window
     private const string ErrorMessageKey = "error";
 
     private readonly ThumbnailLoader _thumbnails;
-    private readonly IReadOnlyList<string> _launchPdfPaths;
+    private readonly IReadOnlyList<string> _launchPaths;
 
     // Non-PDFs from the launch selection and from every drop since, listed in the skipped row.
     private readonly List<string> _skippedNames;
@@ -58,15 +58,14 @@ public sealed partial class MainWindow : Window
 
     // pdfPaths come from the shell extension's .list file or the dev command line; skippedNames
     // are items the selection included but the shell extension excluded. A dev command line can
-    // name anything, so it is expanded here the way the shell extension would have.
+    // name anything, so it is expanded on load the way the shell extension would have.
     public MainWindow(IReadOnlyList<string> pdfPaths, IReadOnlyList<string> skippedNames)
     {
         InitializeComponent();
 
-        PdfSelection launch = PdfSelection.Expand(pdfPaths);
-        _launchPdfPaths = launch.PdfPaths;
-        _skippedNames = [.. skippedNames, .. launch.SkippedNames];
-        SetTitleFromFolderOf(_launchPdfPaths.FirstOrDefault());
+        _launchPaths = pdfPaths;
+        _skippedNames = [.. skippedNames];
+        SetTitleFromFolderOf(_launchPaths.FirstOrDefault());
 
         AboutDialog.ProductName = ResourceLoader.GetString("WindowTitle");
         AboutDialog.Description = ResourceLoader.GetString("AppDescriptionText");
@@ -85,7 +84,8 @@ public sealed partial class MainWindow : Window
 
         TitleBarTheme.Follow(this, RootGrid);
 
-        ViewModel = new MainViewModel(AskPasswordAsync);
+        ViewModel = new MainViewModel(
+            AskPasswordAsync, (path, failure) => AppLog.LogWarning("OpenDocument", $"{path}: {failure}"));
         RefreshSkippedMessage();
         RootGrid.DataContext = ViewModel;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
@@ -125,10 +125,19 @@ public sealed partial class MainWindow : Window
 
         PreviewOverlay.SizeChanged += (_, _) => FitPreviewImage();
 
-        if (_launchPdfPaths.Count > 0)
+        if (_launchPaths.Count > 0)
         {
-            await LoadPdfsAsync(_launchPdfPaths);
+            await AddPathsAsync(_launchPaths);
         }
+    }
+
+    // Folders are listed off the UI thread: one on a slow or unreachable share can take as long as
+    // the network's timeout, and the window would show "Not responding" for all of it.
+    private async Task AddPathsAsync(IReadOnlyList<string> paths)
+    {
+        PdfSelection selection = await Task.Run(() => PdfSelection.Expand(paths));
+        _skippedNames.AddRange(selection.SkippedNames);
+        await LoadPdfsAsync(selection.PdfPaths);
     }
 
     // Adds to the grid. The title names the folder of the first PDF the window was given, as at
@@ -140,16 +149,7 @@ public sealed partial class MainWindow : Window
             SetTitleFromFolderOf(pdfPaths[0]);
         }
 
-        HashSet<DocumentGroup> before = [.. ViewModel.Documents];
         await ViewModel.LoadAsync(pdfPaths);
-        foreach (DocumentGroup document in ViewModel.Documents.Where(document => !before.Contains(document)))
-        {
-            if (document.OpenFailure is not null)
-            {
-                AppLog.LogWarning("OpenDocument", $"{document.Path}: {document.OpenFailure}");
-            }
-        }
-
         RefreshSkippedMessage();
     }
 
@@ -338,9 +338,10 @@ public sealed partial class MainWindow : Window
             deferral.Complete();
         }
 
-        PdfSelection dropped = PdfSelection.Expand(items.Select(item => item.Path));
-        _skippedNames.AddRange(dropped.SkippedNames);
-        await LoadPdfsAsync(dropped.PdfPaths);
+        // A file inside a zip, or an attachment dragged from a mail app, has no path on disk; it is
+        // skipped by the name the source gives it.
+        _skippedNames.AddRange(items.Where(item => item.Path.Length == 0).Select(item => item.Name));
+        await AddPathsAsync(items.Where(item => item.Path.Length > 0).Select(item => item.Path).ToList());
     }
 
     private async void AboutButton_Click(object sender, RoutedEventArgs e) => await ShowDialogAsync(AboutDialog);

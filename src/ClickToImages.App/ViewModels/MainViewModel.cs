@@ -13,6 +13,10 @@ public partial class MainViewModel : ObservableObject
 {
     // Asked for a password-protected PDF's password, by file name; null when the user declines.
     private readonly Func<string, Task<string?>>? _askPassword;
+
+    // Told of each PDF that fails to open, by path, once, as its error group is made. MainWindow
+    // logs it; the view model has no log of its own, so its tests don't write to the real log folder.
+    private readonly Action<string, Exception>? _openFailed;
     private readonly UndoStack<Action> _undoStack = new(capacity: 20);
     private readonly List<PageItem> _pages = [];
     private readonly SemaphoreSlim _loadTurn = new(1, 1);
@@ -24,9 +28,10 @@ public partial class MainViewModel : ObservableObject
     private int _nextDocumentId;
 
     // Without askPassword, a password-protected PDF is skipped without asking.
-    public MainViewModel(Func<string, Task<string?>>? askPassword = null)
+    public MainViewModel(Func<string, Task<string?>>? askPassword = null, Action<string, Exception>? openFailed = null)
     {
         _askPassword = askPassword;
+        _openFailed = openFailed;
     }
 
     // In the PDF list's order, which the grid's sections and the " (2)" naming follow: load order
@@ -115,20 +120,20 @@ public partial class MainViewModel : ObservableObject
     // has opened, so the first one's thumbnails can start while later ones are still opening.
     // Adds to whatever is already loaded, never replacing it; a PDF already in the list (same full
     // path, any case) is listed as skipped rather than opened twice. A second call, from a drop
-    // during a slow load, waits for the first: indexes and the duplicate check both read what is
-    // already loaded.
+    // during a slow load, waits for the first, so indexes read what is already loaded. The
+    // duplicate check reads Documents as each PDF comes up, not as the batch started: an undo
+    // during the batch (of a removal, say) can put a PDF back that the batch also holds. The
+    // batch's own set catches a repeat within it, even of a PDF that was skipped and never listed.
     public async Task LoadAsync(IEnumerable<string> pdfPaths)
     {
         await _loadTurn.WaitAsync();
         ShowEmptyState = false;
         try
         {
-            HashSet<string> loaded = Documents
-                .Select(document => Path.GetFullPath(document.Path))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> batch = new(StringComparer.OrdinalIgnoreCase);
             foreach (string path in pdfPaths.Order(NaturalSortComparer.Instance))
             {
-                if (!loaded.Add(Path.GetFullPath(path)))
+                if (!batch.Add(Path.GetFullPath(path)) || Documents.Any(loaded => SamePath(loaded.Path, path)))
                 {
                     Skip(path, SkipReason.AlreadyAdded);
                     continue;
@@ -189,13 +194,19 @@ public partial class MainViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
-                    return DocumentGroup.Failed(_nextDocumentId++, path, ex);
+                    return Fail(path, ex);
                 }
 
             default:
                 // A corrupt or unreadable PDF is that document's error, never the whole load's (spec §7).
-                return DocumentGroup.Failed(_nextDocumentId++, path, failure);
+                return Fail(path, failure);
         }
+    }
+
+    private DocumentGroup Fail(string path, Exception failure)
+    {
+        _openFailed?.Invoke(path, failure);
+        return DocumentGroup.Failed(_nextDocumentId++, path, failure);
     }
 
     private async Task<DocumentGroup> OpenAsync(string path, string? password)
