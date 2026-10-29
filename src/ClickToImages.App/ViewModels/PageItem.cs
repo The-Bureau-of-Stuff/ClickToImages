@@ -6,8 +6,8 @@ using Windows.Foundation;
 namespace ClickToImages.App.ViewModels;
 
 // One tile in the page grid. Created as soon as its document opens, so the tile shows a placeholder
-// before its thumbnail renders. The page order is the document's and never changes (spec §4.3), so
-// Index stays valid for the life of the window.
+// before its thumbnail renders. Pages keep the document's order (spec §4.3), but documents can be
+// removed and reordered, so Index changes with them.
 public partial class PageItem : ObservableObject
 {
     public PageItem(DocumentGroup document, int pageNumber, int index)
@@ -22,8 +22,9 @@ public partial class PageItem : ObservableObject
     // 1-based, within Document.
     public int PageNumber { get; }
 
-    // Position in the whole grid, across every document; what ThumbnailQueue orders by.
-    public int Index { get; }
+    // Position in the whole grid, across every document; what ThumbnailQueue orders by. Only
+    // MainViewModel sets it, renumbering every page whenever a document is removed or moved.
+    public int Index { get; set; }
 
     // The tile's image area in DIPs; MainWindow.xaml's item template sizes its Image from this.
     public static Size ThumbnailArea { get; } = new(158, 184);

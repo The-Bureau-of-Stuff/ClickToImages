@@ -134,6 +134,71 @@ public sealed class PageExporterTests : IDisposable
         Assert.Null(PageExporter.FirstDuplicatePath([@"C:\out\a.png", @"C:\out\b.png"]));
     }
 
+    // The guard ExportAsync keeps for a caller that skipped FindNameClash.
+    [Fact]
+    public async Task ExportAsync_RefusesTwoPagesWithOnePath_BeforeWritingAnything()
+    {
+        PdfPageRenderer renderer = await PdfPageRenderer.OpenAsync(pdfPath);
+        string output = Path.Combine(folder, "out");
+
+        ArgumentException refused = await Assert.ThrowsAsync<ArgumentException>(() => PageExporter.ExportAsync(
+            [Page(renderer, 1, output, "scan.png"), Page(renderer, 2, output, "scan.png")],
+            new PageRenderSettings { Dpi = 72 }, null, CancellationToken.None));
+
+        Assert.StartsWith($"Two pages would both be saved as {Path.Combine(output, "scan.png")}.", refused.Message);
+        Assert.False(Directory.Exists(output));
+    }
+
+    [Fact]
+    public async Task FindNameClash_PatternWithoutPage_AdvisesAddingPage()
+    {
+        PdfPageRenderer renderer = await PdfPageRenderer.OpenAsync(pdfPath);
+
+        NameClash? clash = PageExporter.FindNameClash(
+            [Page(renderer, 1, folder, "fixture.png"), Page(renderer, 2, folder, "fixture.png")],
+            new FileNamePattern("{name}"));
+
+        Assert.Equal(new NameClash(Path.Combine(folder, "fixture.png"), NameClashFix.AddPage), clash);
+    }
+
+    [Fact]
+    public async Task FindNameClash_TwoPdfsWithoutName_AdvisesAddingName()
+    {
+        PdfPageRenderer first = await PdfPageRenderer.OpenAsync(pdfPath);
+        PdfPageRenderer second = await PdfPageRenderer.OpenAsync(pdfPath);
+
+        NameClash? clash = PageExporter.FindNameClash(
+            [Page(first, 1, folder, "p1.png"), Page(second, 1, folder, "p1.png")],
+            new FileNamePattern("p{page}"));
+
+        Assert.Equal(NameClashFix.AddName, clash?.Fix);
+    }
+
+    // report1's page 2 and report's page 12 under {name}{page}: both tokens are there, so adding
+    // either would not help.
+    [Fact]
+    public async Task FindNameClash_WithBothTokens_AdvisesRewording()
+    {
+        PdfPageRenderer first = await PdfPageRenderer.OpenAsync(pdfPath);
+        PdfPageRenderer second = await PdfPageRenderer.OpenAsync(pdfPath);
+
+        NameClash? clash = PageExporter.FindNameClash(
+            [Page(first, 2, folder, "report12.png"), Page(second, 12, folder, "REPORT12.png")],
+            new FileNamePattern("{name}{page}"));
+
+        Assert.Equal(NameClashFix.Reword, clash?.Fix);
+    }
+
+    [Fact]
+    public async Task FindNameClash_NullWhenEveryPathDiffers()
+    {
+        PdfPageRenderer renderer = await PdfPageRenderer.OpenAsync(pdfPath);
+
+        Assert.Null(PageExporter.FindNameClash(
+            [Page(renderer, 1, folder, "a.png"), Page(renderer, 2, folder, "b.png")],
+            new FileNamePattern("{page}")));
+    }
+
     private static PageExport Page(PdfPageRenderer renderer, int pageNumber, string folder, string name) =>
         new(renderer, pageNumber, 0, Path.Combine(folder, name));
 

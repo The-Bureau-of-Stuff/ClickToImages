@@ -13,19 +13,36 @@ internal sealed class ThumbnailLoader
     private readonly IReadOnlyList<PageItem> _pages;
     private readonly ThumbnailScheduler _scheduler;
 
+    // Every page this has been given, and those of them still owed a render. A removed PDF's pages
+    // stay in both, so an undo that brings it back neither renders its pages again nor loses one
+    // that was still waiting.
+    private readonly HashSet<PageItem> _known = [];
+    private readonly HashSet<PageItem> _unrendered = [];
+
     // Rendered at the display's real pixel density so thumbnails aren't upscaled and blurred on a
     // 150%-scaled screen.
     private double _rasterizationScale = 1.0;
 
-    // pages is the grid's own list, which grows as documents open; it is read by index only.
+    // pages is the grid's own list, which MainViewModel grows, shrinks and renumbers.
     public ThumbnailLoader(IReadOnlyList<PageItem> pages)
     {
         _pages = pages;
         _scheduler = new ThumbnailScheduler(index => RenderThumbnailAsync(_pages[index]));
     }
 
-    public void Add(IEnumerable<PageItem> pages) =>
-        _scheduler.Add(pages.Select(page => (page.Index, page.Document.Index)));
+    // Call after every MainViewModel.PagesChanged: new pages are taken on, and the queue is rebuilt
+    // at the pages' current indexes, from those still in the grid.
+    public void Refresh()
+    {
+        foreach (PageItem page in _pages.Where(_known.Add))
+        {
+            _unrendered.Add(page);
+        }
+
+        _scheduler.Replace(_unrendered.Where(IsInGrid).Select(page => (page.Index, page.Document.Id)));
+    }
+
+    private bool IsInGrid(PageItem page) => page.Index < _pages.Count && _pages[page.Index] == page;
 
     public void SetVisibleRange(int firstVisibleIndex, int lastVisibleIndex) =>
         _scheduler.SetVisibleRange(firstVisibleIndex, lastVisibleIndex);
@@ -40,11 +57,14 @@ internal sealed class ThumbnailLoader
         }
 
         _rasterizationScale = rasterizationScale;
-        Add(_pages);
+        _unrendered.UnionWith(_known);
+        Refresh();
     }
 
     private async Task RenderThumbnailAsync(PageItem page)
     {
+        _unrendered.Remove(page);
+
         // The page's longer edge, at most, fills the tile's longer side.
         double longEdgeDips = Math.Max(PageItem.ThumbnailArea.Width, PageItem.ThumbnailArea.Height);
         uint longEdgePixels = (uint)Math.Round(longEdgeDips * _rasterizationScale);

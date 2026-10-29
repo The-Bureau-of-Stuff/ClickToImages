@@ -1,6 +1,7 @@
-using System.Collections.Specialized;
 using System.ComponentModel;
 using Bureau.Common;
+using Bureau.Common.Messages;
+using ClickToImages.App.Converters;
 using ClickToImages.App.Diagnostics;
 using ClickToImages.App.State;
 using ClickToImages.App.ViewModels;
@@ -14,6 +15,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Windows.ApplicationModel.Resources;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -26,9 +28,22 @@ public sealed partial class MainWindow : Window
 {
     private static readonly ResourceLoader ResourceLoader = new();
 
+    // One row each in the message bar; a new message of a kind replaces the one showing. Unreadable
+    // pages share the skipped row, as they shared its InfoBar before.
+    private const string SkippedMessageKey = "skipped";
+    private const string SavedMessageKey = "saved";
+    private const string CopiedMessageKey = "copied";
+    private const string ErrorMessageKey = "error";
+
     private readonly ThumbnailLoader _thumbnails;
     private readonly IReadOnlyList<string> _launchPdfPaths;
-    private readonly List<string> _launchSkippedNames;
+
+    // Non-PDFs from the launch selection and from every drop since, listed in the skipped row.
+    private readonly List<string> _skippedNames;
+    private int _skippedCountShown;
+
+    // The PDF list as it was when a row drag began, for the reorder's undo step.
+    private List<DocumentGroup> _orderBeforeDrag = [];
 
     // Held by whichever ContentDialog is open; see ShowDialogAsync.
     private readonly SemaphoreSlim _dialogTurn = new(1, 1);
@@ -43,15 +58,15 @@ public sealed partial class MainWindow : Window
 
     // pdfPaths come from the shell extension's .list file or the dev command line; skippedNames
     // are items the selection included but the shell extension excluded. A dev command line can
-    // name anything, so non-PDFs are filtered out here too.
+    // name anything, so it is expanded here the way the shell extension would have.
     public MainWindow(IReadOnlyList<string> pdfPaths, IReadOnlyList<string> skippedNames)
     {
         InitializeComponent();
 
-        _launchPdfPaths = pdfPaths.Where(SupportedExtensions.Includes).ToList();
-        _launchSkippedNames =
-            [.. skippedNames, .. pdfPaths.Where(path => !SupportedExtensions.Includes(path)).Select(Path.GetFileName)!];
-        SetTitleFromFolderOf(_launchPdfPaths);
+        PdfSelection launch = PdfSelection.Expand(pdfPaths);
+        _launchPdfPaths = launch.PdfPaths;
+        _skippedNames = [.. skippedNames, .. launch.SkippedNames];
+        SetTitleFromFolderOf(_launchPdfPaths.FirstOrDefault());
 
         AboutDialog.ProductName = ResourceLoader.GetString("WindowTitle");
         AboutDialog.Description = ResourceLoader.GetString("AppDescriptionText");
@@ -71,10 +86,11 @@ public sealed partial class MainWindow : Window
         TitleBarTheme.Follow(this, RootGrid);
 
         ViewModel = new MainViewModel(AskPasswordAsync);
-        RefreshSkippedInfoBar();
+        RefreshSkippedMessage();
         RootGrid.DataContext = ViewModel;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
-        ViewModel.Documents.CollectionChanged += Documents_CollectionChanged;
+        ViewModel.PagesChanged += ViewModel_PagesChanged;
+        DocumentsList.ItemsSource = ViewModel.Documents;
         PagesGridView.ItemsSource = new CollectionViewSource
         {
             IsSourceGrouped = true,
@@ -97,17 +113,7 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
-    public void ShowErrorMessage(string message)
-    {
-        ErrorText.Text = message;
-        ErrorText.Visibility = Visibility.Visible;
-    }
-
-    private void ClearErrorMessage()
-    {
-        ErrorText.Text = "";
-        ErrorText.Visibility = Visibility.Collapsed;
-    }
+    public void ShowErrorMessage(string message) => Messages.Show(ErrorMessageKey, MessageSeverity.Error, message);
 
     // Loading waits for this rather than starting in the constructor: the thumbnails' pixel size
     // needs XamlRoot's display scale, and the window should be on screen before any PDF is read.
@@ -125,24 +131,44 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // Adds to the grid. The title names the folder of the first PDF the window was given, as at
+    // launch, so PDFs added later from other folders don't rename it.
     private async Task LoadPdfsAsync(IReadOnlyList<string> pdfPaths)
     {
+        if (ViewModel.Documents.Count == 0 && pdfPaths.Count > 0)
+        {
+            SetTitleFromFolderOf(pdfPaths[0]);
+        }
+
+        HashSet<DocumentGroup> before = [.. ViewModel.Documents];
         await ViewModel.LoadAsync(pdfPaths);
-        RefreshSkippedInfoBar();
+        foreach (DocumentGroup document in ViewModel.Documents.Where(document => !before.Contains(document)))
+        {
+            if (document.OpenFailure is not null)
+            {
+                AppLog.LogWarning("OpenDocument", $"{document.Path}: {document.OpenFailure}");
+            }
+        }
+
+        RefreshSkippedMessage();
     }
 
-    // The launch's skipped items and any PDF skipped for its encryption, in one list.
-    private void RefreshSkippedInfoBar()
+    // Skipped non-PDFs and any PDF skipped for its encryption, in one list. Shown again only when
+    // something new was skipped, so a row the user closed stays closed while they add PDFs that load.
+    private void RefreshSkippedMessage()
     {
-        List<string> names = [.. _launchSkippedNames, .. ViewModel.SkippedDocuments.Select(DescribeSkipped)];
-        if (names.Count == 0)
+        List<string> names = [.. _skippedNames, .. ViewModel.SkippedDocuments.Select(DescribeSkipped)];
+        if (names.Count == _skippedCountShown)
         {
             return;
         }
 
-        SkippedFilesInfoBar.Message = string.Format(
-            ResourceLoader.GetString("SkippedFilesFormat"), names.Count, string.Join(", ", names));
-        SkippedFilesInfoBar.IsOpen = true;
+        _skippedCountShown = names.Count;
+
+        Messages.Show(
+            SkippedMessageKey,
+            MessageSeverity.Warning,
+            string.Format(ResourceLoader.GetString("SkippedFilesFormat"), names.Count, string.Join(", ", names)));
     }
 
     private static string DescribeSkipped(SkippedDocument document) => string.Format(
@@ -150,6 +176,7 @@ public sealed partial class MainWindow : Window
         {
             SkipReason.NoPasswordGiven => ResourceLoader.GetString("SkippedNoPasswordFormat"),
             SkipReason.WrongPassword => ResourceLoader.GetString("SkippedWrongPasswordFormat"),
+            SkipReason.AlreadyAdded => ResourceLoader.GetString("SkippedAlreadyAddedFormat"),
             _ => ResourceLoader.GetString("SkippedUnsupportedEncryptionFormat"),
         },
         document.FileName);
@@ -167,29 +194,80 @@ public sealed partial class MainWindow : Window
         return result == ContentDialogResult.Primary ? password : null;
     }
 
-    private void SetTitleFromFolderOf(IReadOnlyList<string> pdfPaths)
+    private void SetTitleFromFolderOf(string? pdfPath)
     {
-        string? sourceFolder = pdfPaths.Count > 0 ? Path.GetDirectoryName(pdfPaths[0]) : null;
         Title = WindowTitle.Format(
-            sourceFolder,
+            pdfPath is null ? null : Path.GetDirectoryName(pdfPath),
             ResourceLoader.GetString("WindowTitle"),
             ResourceLoader.GetString("WindowTitleWithFolderFormat"));
     }
 
-    private void Documents_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    // A PDF loaded, removed, restored by undo or moved in the list.
+    private void ViewModel_PagesChanged(object? sender, EventArgs e)
     {
-        foreach (DocumentGroup document in e.NewItems?.OfType<DocumentGroup>() ?? [])
+        _thumbnails.Refresh();
+        RefreshNamingExample();
+        if (_previewItem is { } page && !ViewModel.Documents.Contains(page.Document))
         {
-            if (document.OpenFailure is not null)
-            {
-                AppLog.LogWarning("OpenDocument", $"{document.Path}: {document.OpenFailure}");
-            }
+            ClosePreview();
+        }
+    }
 
-            _thumbnails.Add(document.Pages);
+    // The list row's second line: "48 pages · 12 ticked", or why the PDF didn't open.
+    public static string DocumentDetailText(int pageCount, int checkedPageCount, bool hasFailed) =>
+        hasFailed
+            ? ResourceLoader.GetString("DocumentDetailFailed")
+            : string.Format(
+                ResourceLoader.GetString("DocumentDetailFormat"), PageCountConverter.Describe(pageCount), checkedPageCount);
+
+    private void RemoveDocumentButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).Tag is DocumentGroup document)
+        {
+            ViewModel.RemoveDocument(document);
+        }
+    }
+
+    private void DocumentsList_ItemClick(object sender, ItemClickEventArgs e) => ScrollGridTo(e.ClickedItem);
+
+    private void DocumentsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        foreach (DocumentGroup document in e.RemovedItems.OfType<DocumentGroup>())
+        {
+            document.IsSelected = false;
         }
 
-        RefreshNamingExample();
+        foreach (DocumentGroup document in e.AddedItems.OfType<DocumentGroup>())
+        {
+            document.IsSelected = true;
+        }
+
+        ScrollGridTo(DocumentsList.SelectedItem);
     }
+
+    // The section's header, not its first page, goes to the top, so the PDF's name shows. A PDF
+    // that didn't open has no pages to scroll to; its header is where its neighbours put it.
+    private void ScrollGridTo(object? document)
+    {
+        if (document is not DocumentGroup { Pages: [PageItem firstPage, ..] })
+        {
+            return;
+        }
+
+        PagesGridView.ScrollIntoView(firstPage, ScrollIntoViewAlignment.Leading);
+        PagesGridView.UpdateLayout();
+        if (PagesGridView.ContainerFromItem(firstPage) is { } container &&
+            PagesGridView.GroupHeaderContainerFromItemContainer(container) is UIElement header)
+        {
+            header.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
+        }
+    }
+
+    private void DocumentsList_DragItemsStarting(object sender, DragItemsStartingEventArgs e) =>
+        _orderBeforeDrag = [.. ViewModel.Documents];
+
+    private void DocumentsList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) =>
+        ViewModel.CommitReorder(_orderBeforeDrag);
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -203,6 +281,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // The empty state's Choose PDFs and the "+" both land here, and both add.
     private async void ChoosePdfsButton_Click(object sender, RoutedEventArgs e)
     {
         var picker = new FileOpenPicker
@@ -223,9 +302,41 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        List<string> paths = files.Select(file => file.Path).ToList();
-        SetTitleFromFolderOf(paths);
-        await LoadPdfsAsync(paths);
+        await LoadPdfsAsync(files.Select(file => file.Path).ToList());
+    }
+
+    private void RootGrid_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+        }
+    }
+
+    // Sorted as the right-click menu sorts a selection: a folder gives the PDFs directly inside it,
+    // and anything else goes to the skipped row.
+    private async void RootGrid_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        // Held only while reading the items: loading can wait on a password prompt.
+        DragOperationDeferral deferral = e.GetDeferral();
+        IReadOnlyList<IStorageItem> items;
+        try
+        {
+            items = await e.DataView.GetStorageItemsAsync();
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+
+        PdfSelection dropped = PdfSelection.Expand(items.Select(item => item.Path));
+        _skippedNames.AddRange(dropped.SkippedNames);
+        await LoadPdfsAsync(dropped.PdfPaths);
     }
 
     private async void AboutButton_Click(object sender, RoutedEventArgs e) => await ShowDialogAsync(AboutDialog);

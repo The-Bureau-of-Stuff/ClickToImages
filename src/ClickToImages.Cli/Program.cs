@@ -116,7 +116,7 @@ long totalBytes = 0;
 foreach (int pageNumber in pageNumbers)
 {
     string outputPath = Path.Combine(
-        outputFolder, naming.FileName(pdfPath, pageNumber, renderer.PageCount, settings.Dpi, settings.Format));
+        outputFolder, naming.FileName(Path.GetFileNameWithoutExtension(pdfPath), pageNumber, renderer.PageCount, settings.Dpi, settings.Format));
     Size pageSize = await renderer.GetPageSizeAsync(pageNumber);
     (uint width, uint height) = PdfPageRenderer.PixelSize(pageSize, settings.Dpi);
 

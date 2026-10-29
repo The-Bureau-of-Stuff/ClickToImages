@@ -76,8 +76,11 @@ items exist **only in ClickTo: PDF today**, so they will not appear in a port fr
 - **Options panel** collapsed by default, hand-rolled (a `Button` header with chevron `E70D` and
   a `Border` body), not an `Expander`.
 - **Empty state** centred: a 48 px glyph, one line of secondary text, one accent button.
-- **Floating bottom stack** overlaid on the content — skipped-files Warning `InfoBar`, success
-  `InfoBar` with Open / Show in folder, error text — so the content never shifts.
+- **Message bar** floating over the bottom of the content, so the content never shifts:
+  Bureau.Common's `MessageBar` (since 0.7.2), one row per kind of message, each with its own
+  close button. Kinds: skipped files or unreadable pages (Warning), saved with Open / Show in
+  folder (Success), copied to the clipboard (Success), and errors (Error). A new message of a
+  kind replaces the row showing; starting a save closes the saved, copied and error rows.
 - ★ **Enter** anywhere in the window runs the primary action.
 - ★ **Closing with unsaved changes** asks Save / Don't save / Cancel: handle `AppWindow.Closing`,
   cancel it, show the dialog, then close.
@@ -115,7 +118,7 @@ items exist **only in ClickTo: PDF today**, so they will not appear in a port fr
 
 | Difference | Why |
 |---|---|
-| **No drag-reorder in the grid.** The grid selects; it does not order | Page order is fixed by the document (§4.3). Undo still covers rotation, removal and selection |
+| **No drag-reorder in the grid.** The grid selects; it does not order | Page order is fixed by the document (§4.3). PDFs can be reordered and removed in the PDF list (0.7.4). Undo covers rotation, selection, and removing or reordering a PDF |
 | **Grouping headers per source document** | Neither sibling shows items from several sources in one grid. New work |
 | **Cancel must delete partial output** | PDF and Slideshow each write a single file, so neither has multi-file cleanup code to port (§5) |
 | **Thumbnails prioritised by visibility** | PDF only caps concurrent thumbnail loads at 4. With 200 pages that is not enough (§5) |
@@ -327,9 +330,44 @@ drag-reorder is removed. In its place:
 - Per-tile rotate ±90°, applied to the exported image only. Some scans arrive sideways.
 - Per-tile preview at full size
 
+**Layout (0.7.4).** Once anything is loaded, the content area has two columns, as in ClickTo:
+Speech: the **PDF list** on the left (340 px, under a "PDFS" section header) and the page grid
+on the right. The empty state is unchanged: the big Choose PDFs button and no list.
+- Each list row has a drag handle, the file name, a detail line ("48 pages · 12 ticked", or
+  "Couldn't open") that follows the ticks, and a remove ✕.
+- **Clicking a row** (or choosing it by keyboard or screen reader) selects it and scrolls the grid
+  so that PDF's section header is at the top; clicking it again scrolls again. A PDF that failed
+  to open has no pages, so the grid doesn't move.
+- **Dragging a row** reorders the PDFs. The grid's sections, the page indexes and the " (2)" naming
+  all follow the list order, which is load order until the user drags. A reorder is one undo step.
+- **✕** removes that PDF and its pages from the list, the grid and the counts, as one undo step.
+  Undo puts it back in the same place with its ticks and rotations; if the same PDF has been added
+  again since, the undo does nothing. Removing the last PDF shows the empty state.
+  `PdfPageRenderer` has nothing to close: Windows.Data.Pdf releases the document with its last
+  reference, which goes when the undo step falls off the 20-step stack.
+- The list selects one row at a time; nothing in Images acts on several PDFs at once.
+
 **Multi-document selections.** Pages from several PDFs appear in one grid, grouped under a
-header per source document with its filename and page count. Selection state is per page
-across the whole set.
+header per source document with its filename and page count, in the list's order. Selection
+state is per page across the whole set.
+
+**Loading more PDFs (0.7.3, 0.7.4).** PDFs come from the right-click launch, the empty state's
+Choose PDFs button, Bureau.Common's round accent **+** (`Messages/AddButton`, bottom-right of the
+PDF list), or drag-and-drop onto the window in either state.
+- Every route **adds**: new PDFs join the end of the list, each batch in natural filename order,
+  and existing checks and rotations are kept. Nothing replaces the grid.
+- A PDF already loaded (same full path, ignoring case), or the same path twice in one batch, is
+  not opened again; it is listed in the skipped message as "already added: report.pdf". A PDF
+  skipped for its encryption isn't loaded, so adding it again asks again.
+- A dropped **folder** adds the PDFs directly inside it, one level deep, exactly as the shell
+  extension expands a right-clicked folder (`PdfSelection` mirrors `ExpandFolder`): its other
+  files are skipped, subfolders are ignored, and a folder with no PDF directly inside is skipped
+  by name. Other dropped non-PDFs are skipped as at launch.
+- Batches load one at a time: a drop during a slow load waits for it.
+- The window title keeps the folder of the first PDF the window was given (launch, picker or
+  drop); later PDFs from other folders don't rename it.
+- The + rises above the message bar whenever a message would cover it, and settles back when the
+  bar closes.
 
 **Options expander:** resolution preset, format, JPEG quality, transparent background, output
 location, naming pattern. Collapsed by default.
@@ -337,6 +375,18 @@ location, naming pattern. Collapsed by default.
 **Output naming.** Default `<pdfname>-p001.png`, zero-padded to the document's page count.
 The pattern is user-editable with tokens `{name} {page} {total} {dpi}`, with a live example
 shown beneath the field so nobody has to guess.
+
+Two loaded PDFs with the same file name (report.pdf from two folders) whose images go to the same
+folder would clash under any pattern, so `{name}` gives the second ` (2)`, the third ` (3)` and so
+on, as Explorer names copies: `report-p1.png`, then `report (2)-p1.png`. They are numbered in the PDF
+list's order (load order until the user drags a row), counting only PDFs with a page in this export, so one saved on its own keeps its plain
+name; a number a loaded PDF already has as its own name (a real `report (2).pdf`) is skipped.
+PDFs whose images go to different folders (the subfolder and beside-the-PDF locations) keep their
+plain names. A suffixed name that matches a file already on disk goes through the same Replace
+prompt as any other. A clash the pattern itself causes is refused before anything is written, and
+the message names the fix that would end it: add `{page}` (pages of one PDF), add `{name}` (pages
+of two PDFs), or, when both are there but run together (`{name}{page}` gives `report12` for
+report1's page 2 and report's page 12), reword the pattern.
 
 **Output location.** Default is a subfolder named after the PDF, beside the PDF — exporting
 120 pages directly into someone's Documents folder is hostile. Alternatives: same folder as
@@ -442,15 +492,20 @@ Certification Kit.
 - [x] Exported page dimensions match the requested DPI to within one pixel (0.7.0 Core: 6 page
   sizes incl. /Rotate 90 and 270, at 96/150/300/600 PNG and 150 JPEG/TIFF, 36 files all exact,
   file DPI matches, 2026-10-28)
-- [ ] 150 DPI output of a text page is comfortably readable at 100% zoom
+- [x] 150 DPI output of a text page is comfortably readable at 100% zoom (0.7.0 Core export of an
+  A4 page of 11 pt Helvetica with an 8 pt footnote, 1240x1754 PNG; Gavin read it at 100% and
+  confirmed it reads comfortably, 2026-10-28)
 - [x] Transparent-background PNG has genuine alpha, and the toggle is disabled for JPEG/TIFF
 - [x] Rotation applies to output and never modifies the source PDF (0.7.0 view model + exporter:
   90/180/270 gave swapped sizes and the corner mark where expected; source SHA-256 unchanged,
   reopens upright, 2026-10-28)
 - [x] A password-protected PDF prompts once, and a refused password skips that document only
-- [ ] Multi-document export names files without collision across source documents (fails
-  2026-10-28: X\report.pdf and Y\report.pdf to one chosen folder are refused, "Two pages would both
-  be saved as …\report-p1.png"; subfolder and beside-PDF locations named all 17 pages apart)
+- [x] Multi-document export names files without collision across source documents (failed in
+  0.7.0: X\report.pdf and Y\report.pdf to one chosen folder were refused, "Two pages would both
+  be saved as …\report-p1.png"; subfolder and beside-PDF locations named all 17 pages apart.
+  Fixed in 0.7.1 with ` (2)` suffixes: the 0.7.1 build, run unpackaged, saved X's 3 pages and Y's 2
+  to one chosen folder as report-p1..p3 and report (2)-p1..p2, 2026-10-28. Not yet re-checked in
+  the installed package)
 - [x] Copy-to-clipboard pastes into Word, Paint and Outlook
 - [x] Export is cancellable and leaves no partial files
 - [x] Source PDFs are byte-identical after every operation (0.7.0 code: 20 PDFs SHA-256 and

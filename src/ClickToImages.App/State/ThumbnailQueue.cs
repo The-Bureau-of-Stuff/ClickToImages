@@ -3,7 +3,8 @@ namespace ClickToImages.App.State;
 // The order the page grid's thumbnails render in: the tiles on screen first, then outwards from
 // them, so scrolling to the middle of a 200-page document doesn't wait for the 100 pages above it
 // (spec §5; ClickTo: PDF only caps concurrency). Indexes are positions in the whole grid, across
-// every document, so "nearest" also crosses group boundaries. Kept apart from the WinUI loader so
+// every document, so "nearest" also crosses group boundaries; a document is a number unique to it
+// for the window's life (DocumentGroup.Id). Kept apart from the WinUI loader so
 // the ordering can be unit-tested.
 public sealed class ThumbnailQueue
 {
@@ -24,6 +25,12 @@ public sealed class ThumbnailQueue
         {
             _pending.Add((index, document));
         }
+    }
+
+    public void Clear()
+    {
+        _pending.Clear();
+        _pendingIndexes.Clear();
     }
 
     public void SetVisibleRange(int firstVisible, int lastVisible)

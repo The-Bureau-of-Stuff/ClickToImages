@@ -46,6 +46,170 @@ public sealed class MainViewModelTests : IDisposable
         Assert.False(viewModel.ShowEmptyState);
     }
 
+    // The "+" button and drag-and-drop: a second batch goes after the first, even when it sorts
+    // before it, and keeps the first's checks.
+    [Fact]
+    public async Task LoadAsync_SecondBatch_AddsAfterTheFirst_KeepingItsPagesAndChecks()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        viewModel.SetPageChecked(viewModel.Pages[0], false);
+
+        await viewModel.LoadAsync([WritePdf("added.pdf", 2)]);
+
+        Assert.Equal(["long.pdf", "short.pdf", "added.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Equal([0, 1, 2, 3, 4, 5, 6], viewModel.Pages.Select(page => page.Index));
+        Assert.Equal([0, 1, 2], viewModel.Documents.Select(document => document.Id));
+        Assert.Equal((6, 7), (viewModel.CheckedPageCount, viewModel.TotalPageCount));
+    }
+
+    // Listed in the skipped message as "already added: LONG.PDF", not opened twice.
+    [Fact]
+    public async Task LoadAsync_PdfAlreadyLoaded_IsSkippedAsAlreadyAdded_EvenInAnotherCase()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+
+        await viewModel.LoadAsync([Path.Combine(_folder, "LONG.PDF"), WritePdf("added.pdf", 1)]);
+
+        Assert.Equal(["long.pdf", "short.pdf", "added.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Equal(6, viewModel.TotalPageCount);
+        Assert.Equal([new SkippedDocument("LONG.PDF", SkipReason.AlreadyAdded)], viewModel.SkippedDocuments);
+    }
+
+    [Fact]
+    public async Task LoadAsync_SamePathTwiceInOneBatch_LoadsItOnce_AndReportsTheSecond()
+    {
+        var viewModel = new MainViewModel();
+        string path = WritePdf("once.pdf", 1);
+
+        await viewModel.LoadAsync([path, path]);
+
+        Assert.Single(viewModel.Documents);
+        Assert.Equal([SkipReason.AlreadyAdded], viewModel.SkippedDocuments.Select(skipped => skipped.Reason));
+    }
+
+    [Fact]
+    public async Task RemoveDocument_TakesItsPagesOutOfTheGridAndCounts_AndRenumbersTheRest()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        viewModel.SetPageChecked(viewModel.Pages[3], false);
+
+        viewModel.RemoveDocument(viewModel.Documents[0]);
+
+        Assert.Equal(["short.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Equal(["short.pdf p1", "short.pdf p2"], viewModel.Pages.Select(page => $"{page.Document.FileName} p{page.PageNumber}"));
+        Assert.Equal([0, 1], viewModel.Pages.Select(page => page.Index));
+        Assert.Equal((1, 2), (viewModel.CheckedPageCount, viewModel.TotalPageCount));
+    }
+
+    [Fact]
+    public async Task RemoveDocument_Undo_PutsItBackInPlace_WithItsTicksAndRotations()
+    {
+        string middle = WritePdf("middle.pdf", 1);
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        await viewModel.LoadAsync([middle]);
+        DocumentGroup longPdf = viewModel.Documents[0];
+        viewModel.SetPageChecked(longPdf.Pages[1], false);
+        viewModel.Rotate([longPdf.Pages[2]], clockwise: true);
+
+        viewModel.RemoveDocument(longPdf);
+        viewModel.Undo();
+
+        Assert.Equal(["long.pdf", "short.pdf", "middle.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Same(longPdf.Pages[0], viewModel.Pages[0]);
+        Assert.Equal([0, 1, 2, 3, 4, 5], viewModel.Pages.Select(page => page.Index));
+        Assert.False(longPdf.Pages[1].IsChecked);
+        Assert.Equal(90, longPdf.Pages[2].RotationDegrees);
+        Assert.Equal((5, 6), (viewModel.CheckedPageCount, viewModel.TotalPageCount));
+    }
+
+    [Fact]
+    public async Task RemoveDocument_TheLast_ShowsTheEmptyState()
+    {
+        var viewModel = new MainViewModel();
+        await viewModel.LoadAsync([WritePdf("only.pdf", 1)]);
+
+        viewModel.RemoveDocument(viewModel.Documents[0]);
+
+        Assert.True(viewModel.ShowEmptyState);
+        Assert.Empty(viewModel.Pages);
+    }
+
+    // Removed, then added again by path: undoing the removal must not load a second copy.
+    [Fact]
+    public async Task RemoveDocument_UndoAfterTheSamePdfWasAddedAgain_KeepsOneCopy()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        string longPath = viewModel.Documents[0].Path;
+        viewModel.RemoveDocument(viewModel.Documents[0]);
+        await viewModel.LoadAsync([longPath]);
+
+        viewModel.Undo();
+
+        Assert.Equal(["short.pdf", "long.pdf"], viewModel.Documents.Select(document => document.FileName));
+    }
+
+    // ListView's drag moves the item itself; CommitReorder then renumbers and records it.
+    [Fact]
+    public async Task CommitReorder_MovesTheSectionsPages_AndUndoMovesThemBack()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        List<DocumentGroup> before = [.. viewModel.Documents];
+
+        viewModel.Documents.Move(1, 0);
+        viewModel.CommitReorder(before);
+
+        Assert.Equal(["short.pdf p1", "short.pdf p2", "long.pdf p1", "long.pdf p2", "long.pdf p3"],
+            viewModel.Pages.Select(page => $"{page.Document.FileName} p{page.PageNumber}"));
+        Assert.Equal([0, 1, 2, 3, 4], viewModel.Pages.Select(page => page.Index));
+        Assert.True(viewModel.HasUnsavedChanges);
+
+        viewModel.Undo();
+
+        Assert.Equal(["long.pdf", "short.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Equal("long.pdf", viewModel.Pages[0].Document.FileName);
+    }
+
+    [Fact]
+    public async Task CommitReorder_OrderUnchanged_AddsNoUndoStep()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        viewModel.Rotate([viewModel.Pages[0]], clockwise: true);
+
+        viewModel.CommitReorder([.. viewModel.Documents]);
+        viewModel.Undo();
+
+        Assert.Equal(0, viewModel.Pages[0].RotationDegrees);
+    }
+
+    [Fact]
+    public async Task DocumentCheckedPageCount_FollowsTicksAndUndo()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        DocumentGroup longPdf = viewModel.Documents[0];
+        Assert.Equal(3, longPdf.CheckedPageCount);
+
+        viewModel.CheckOddPages();
+        Assert.Equal((2, 1), (longPdf.CheckedPageCount, viewModel.Documents[1].CheckedPageCount));
+
+        viewModel.Undo();
+        Assert.Equal(3, longPdf.CheckedPageCount);
+    }
+
+    // A drop while the launch's PDFs are still opening: without waiting its turn, both batches
+    // would take the same document and page indexes.
+    [Fact]
+    public async Task LoadAsync_TwoBatchesAtOnce_LoadOneAfterTheOther()
+    {
+        var viewModel = new MainViewModel();
+        string first = WritePdf("first.pdf", 2);
+        string second = WritePdf("second.pdf", 3);
+
+        await Task.WhenAll(viewModel.LoadAsync([first]), viewModel.LoadAsync([second]));
+
+        Assert.Equal([0, 1, 2, 3, 4], viewModel.Pages.Select(page => page.Index));
+        Assert.Equal([0, 1], viewModel.Documents.Select(document => document.Id));
+    }
+
     [Fact]
     public async Task CheckOddPages_CountsPagesWithinEachDocument()
     {
@@ -193,7 +357,48 @@ public sealed class MainViewModelTests : IDisposable
 
     // Two report.pdf files from different folders, exported into one chosen folder.
     [Fact]
-    public async Task PlanExport_SameNamedPdfsIntoOneFolder_CollideOnTheDefaultPattern()
+    public async Task PlanExport_SameNamedPdfsIntoOneFolder_SuffixesTheSecondInLoadOrder()
+    {
+        string first = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "a")).FullName, "report.pdf");
+        string second = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "b")).FullName, "report.pdf");
+        TestPdf.Write(first, (200, 300, 0), (200, 300, 0));
+        TestPdf.Write(second, (200, 300, 0));
+        var viewModel = new MainViewModel();
+        await viewModel.LoadAsync([second, first]);
+        var options = new ExportOptions { OutputLocation = OutputLocation.ChosenFolder, ChosenFolder = _folder };
+
+        IReadOnlyList<PageExport> plan = viewModel.PlanExport(options);
+
+        // LoadAsync sorts, so a\ loads first whichever order the paths came in.
+        Assert.Equal(
+            ["report-p1.png", "report-p2.png", "report (2)-p1.png"],
+            plan.Select(export => Path.GetRelativePath(_folder, export.OutputPath)));
+    }
+
+    // b\report.pdf would sort first in one batch; added later, it is second, so it takes " (2)".
+    [Fact]
+    public async Task PlanExport_SameNamedPdfAddedLater_TakesTheSuffix()
+    {
+        string first = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "b")).FullName, "report.pdf");
+        string added = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "a")).FullName, "report.pdf");
+        TestPdf.Write(first, (200, 300, 0));
+        TestPdf.Write(added, (200, 300, 0));
+        var viewModel = new MainViewModel();
+        await viewModel.LoadAsync([first]);
+        await viewModel.LoadAsync([added]);
+        var options = new ExportOptions { OutputLocation = OutputLocation.ChosenFolder, ChosenFolder = _folder };
+
+        IReadOnlyList<PageExport> plan = viewModel.PlanExport(options);
+
+        Assert.Equal(first, viewModel.Documents[0].Path);
+        Assert.Equal(
+            [(viewModel.Documents[0].Renderer!, "report-p1.png"), (viewModel.Documents[1].Renderer!, "report (2)-p1.png")],
+            plan.Select(export => (export.Renderer, Path.GetRelativePath(_folder, export.OutputPath))));
+    }
+
+    // a\ loads first; dragged below b\, it is the second and takes " (2)".
+    [Fact]
+    public async Task PlanExport_SameNamedPdfsReordered_SuffixFollowsTheListOrder()
     {
         string first = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "a")).FullName, "report.pdf");
         string second = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "b")).FullName, "report.pdf");
@@ -201,11 +406,33 @@ public sealed class MainViewModelTests : IDisposable
         TestPdf.Write(second, (200, 300, 0));
         var viewModel = new MainViewModel();
         await viewModel.LoadAsync([first, second]);
+        List<DocumentGroup> before = [.. viewModel.Documents];
+        viewModel.Documents.Move(0, 1);
+        viewModel.CommitReorder(before);
         var options = new ExportOptions { OutputLocation = OutputLocation.ChosenFolder, ChosenFolder = _folder };
 
-        string? duplicate = PageExporter.FirstDuplicatePath(viewModel.PlanExport(options).Select(export => export.OutputPath));
+        IReadOnlyList<PageExport> plan = viewModel.PlanExport(options);
 
-        Assert.Equal(Path.Combine(_folder, "report-p1.png"), duplicate);
+        Assert.Equal(
+            [(before[1].Renderer!, "report-p1.png"), (before[0].Renderer!, "report (2)-p1.png")],
+            plan.Select(export => (export.Renderer, Path.GetRelativePath(_folder, export.OutputPath))));
+    }
+
+    [Fact]
+    public async Task PlanExport_OnlyTheSecondOfTwoSameNamedPdfsChecked_KeepsItsPlainName()
+    {
+        string first = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "a")).FullName, "report.pdf");
+        string second = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "b")).FullName, "report.pdf");
+        TestPdf.Write(first, (200, 300, 0));
+        TestPdf.Write(second, (200, 300, 0));
+        var viewModel = new MainViewModel();
+        await viewModel.LoadAsync([first, second]);
+        viewModel.SetPageChecked(viewModel.Pages[0], false);
+        var options = new ExportOptions { OutputLocation = OutputLocation.ChosenFolder, ChosenFolder = _folder };
+
+        IReadOnlyList<PageExport> plan = viewModel.PlanExport(options);
+
+        Assert.Equal([Path.Combine(_folder, "report-p1.png")], plan.Select(export => export.OutputPath));
     }
 
     [Fact]

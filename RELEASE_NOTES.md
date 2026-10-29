@@ -6,6 +6,13 @@ First release on the Microsoft Store.
 
 - **Right-click to start.** Select PDFs, or a folder of them, in File Explorer, right-click, and
   choose **Export pages as images**.
+- **Add more PDFs as you go.** Drag PDFs or folders onto the window, or use the round **+** button
+  once some are open. They join the ones already there. A folder adds the PDFs directly inside it,
+  as the right-click menu does. A PDF that's already open isn't added twice; the message bar says
+  so.
+- **Your PDFs in a list.** Open PDFs are listed down the left, each with its page count and how
+  many pages are ticked. Click one to jump to its pages, drag it to change the order, or remove it
+  with its ✕ (Undo brings it back as it was).
 - **See every page.** Pages appear as thumbnails in a grid, under a heading for each PDF with
   its name and page count. The pages you're looking at load first, so even a 200-page scan is
   ready to work with in seconds.
@@ -24,8 +31,9 @@ First release on the Microsoft Store.
   transparent background.
 - **Your choice of where and what name.** Images go into a folder named after each PDF, beside
   it, unless you pick the PDF's own folder or one of your own. File names follow a pattern you
-  can edit, such as `{name}-p{page}`, with an example of the result shown as you type. Your
-  options are remembered.
+  can edit, such as `{name}-p{page}`, with an example of the result shown as you type. Two PDFs
+  with the same name saved to one folder are told apart the way Explorer does it: `report-p1.png`
+  and `report (2)-p1.png`. Your options are remembered.
 - **Nothing half-done.** A progress bar shows how far a save has got, and Cancel stops it and
   removes every image it had written. Existing images are only replaced after you say so.
 - **Open or show the result** from the bar that appears when the save is done.
@@ -37,3 +45,5 @@ First release on the Microsoft Store.
   password is never saved. A PDF whose password is wrong, or that you skip, is listed as skipped
   and the others open as usual. PDFs with AES-256 encryption, which Windows can't open, are
   listed as skipped without asking.
+- **One message bar** at the bottom of the window says what happened: saved, copied, skipped or
+  went wrong. Each message has its own line and an icon for its type, and closes on its own.

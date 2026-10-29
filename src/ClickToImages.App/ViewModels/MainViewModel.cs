@@ -15,11 +15,13 @@ public partial class MainViewModel : ObservableObject
     private readonly Func<string, Task<string?>>? _askPassword;
     private readonly UndoStack<Action> _undoStack = new(capacity: 20);
     private readonly List<PageItem> _pages = [];
+    private readonly SemaphoreSlim _loadTurn = new(1, 1);
 
-    // Bumped by every check or rotation change, undo included; compared with the version the last
-    // export started from.
+    // Bumped by every check, rotation, removal or reorder, undo included; compared with the
+    // version the last export started from.
     private int _changeVersion;
     private int _exportedVersion;
+    private int _nextDocumentId;
 
     // Without askPassword, a password-protected PDF is skipped without asking.
     public MainViewModel(Func<string, Task<string?>>? askPassword = null)
@@ -27,14 +29,20 @@ public partial class MainViewModel : ObservableObject
         _askPassword = askPassword;
     }
 
+    // In the PDF list's order, which the grid's sections and the " (2)" naming follow: load order
+    // until the user drags a row.
     public ObservableCollection<DocumentGroup> Documents { get; } = [];
 
-    // PDFs left out of the grid on purpose, by encryption, as opposed to Documents' failed ones,
-    // which are errors (spec §4.2). MainWindow lists them with the launch's skipped items.
+    // PDFs left out of the grid on purpose, by encryption or as already added, as opposed to
+    // Documents' failed ones, which are errors (spec §4.2). MainWindow lists them with the launch's
+    // skipped items.
     public List<SkippedDocument> SkippedDocuments { get; } = [];
 
     // Every page of every document, in grid order; PageItem.Index is the position in this list.
     public IReadOnlyList<PageItem> Pages => _pages;
+
+    // After pages join, leave or move in the grid, with every PageItem.Index already current.
+    public event EventHandler? PagesChanged;
 
     [ObservableProperty]
     private bool _showEmptyState = true;
@@ -59,28 +67,63 @@ public partial class MainViewModel : ObservableObject
     /// One image per checked page, in grid order, named and placed by <paramref name="options"/>,
     /// which must have no naming problem. A page whose thumbnail failed would only fail again, so
     /// it is left out, and reported through <see cref="CheckedUnreadablePages"/>, rather than
-    /// failing the whole export.
+    /// failing the whole export. Same-named PDFs going to one folder get " (2)" and so on, in the
+    /// list's order, counting only PDFs with a page in this export, so one saved on its own keeps
+    /// its name.
     /// </summary>
-    public IReadOnlyList<PageExport> PlanExport(ExportOptions options) => _pages
-        .Where(page => page.IsChecked && !page.HasError)
-        .Select(page => new PageExport(
-            page.Document.Renderer!, page.PageNumber, page.RotationDegrees,
-            options.OutputPath(page.Document.Path, page.PageNumber, page.Document.PageCount)))
-        .ToList();
+    public IReadOnlyList<PageExport> PlanExport(ExportOptions options)
+    {
+        List<PageItem> pages = _pages.Where(page => page.IsChecked && !page.HasError).ToList();
+
+        // _pages is in the list's order, so these are too.
+        List<(DocumentGroup Document, string Folder)> documents = pages
+            .Select(page => page.Document)
+            .Distinct()
+            .Select(document => (document, options.OutputFolder(document.Path)))
+            .ToList();
+        IReadOnlyList<string> names = DocumentNames.Distinguish(
+            documents.Select(entry => (entry.Document.Path, entry.Folder)).ToList());
+        Dictionary<DocumentGroup, (string Folder, string Name)> targets = documents
+            .Select((entry, i) => (entry.Document, entry.Folder, Name: names[i]))
+            .ToDictionary(entry => entry.Document, entry => (entry.Folder, entry.Name));
+
+        return pages
+            .Select(page =>
+            {
+                (string folder, string name) = targets[page.Document];
+                return new PageExport(
+                    page.Document.Renderer!, page.PageNumber, page.RotationDegrees,
+                    Path.Combine(folder, options.FileName(name, page.PageNumber, page.Document.PageCount)));
+            })
+            .ToList();
+    }
 
     public IReadOnlyList<PageItem> CheckedUnreadablePages() =>
         _pages.Where(page => page.IsChecked && page.HasError).ToList();
 
     // Documents open one at a time in natural filename order, each joining the grid as soon as it
     // has opened, so the first one's thumbnails can start while later ones are still opening.
-    // Appends to whatever is already loaded.
+    // Adds to whatever is already loaded, never replacing it; a PDF already in the list (same full
+    // path, any case) is listed as skipped rather than opened twice. A second call, from a drop
+    // during a slow load, waits for the first: indexes and the duplicate check both read what is
+    // already loaded.
     public async Task LoadAsync(IEnumerable<string> pdfPaths)
     {
+        await _loadTurn.WaitAsync();
         ShowEmptyState = false;
         try
         {
+            HashSet<string> loaded = Documents
+                .Select(document => Path.GetFullPath(document.Path))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (string path in pdfPaths.Order(NaturalSortComparer.Instance))
             {
+                if (!loaded.Add(Path.GetFullPath(path)))
+                {
+                    Skip(path, SkipReason.AlreadyAdded);
+                    continue;
+                }
+
                 if (await OpenDocumentAsync(path) is not { } group)
                 {
                     continue;
@@ -89,11 +132,13 @@ public partial class MainViewModel : ObservableObject
                 _pages.AddRange(group.Pages);
                 Documents.Add(group);
                 UpdatePageCounts();
+                PagesChanged?.Invoke(this, EventArgs.Empty);
             }
         }
         finally
         {
             ShowEmptyState = Documents.Count == 0;
+            _loadTurn.Release();
         }
     }
 
@@ -134,12 +179,12 @@ public partial class MainViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
-                    return DocumentGroup.Failed(Documents.Count, path, ex);
+                    return DocumentGroup.Failed(_nextDocumentId++, path, ex);
                 }
 
             default:
                 // A corrupt or unreadable PDF is that document's error, never the whole load's (spec §7).
-                return DocumentGroup.Failed(Documents.Count, path, failure);
+                return DocumentGroup.Failed(_nextDocumentId++, path, failure);
         }
     }
 
@@ -147,7 +192,84 @@ public partial class MainViewModel : ObservableObject
     {
         // Off the UI thread: LoadFromFileAsync reads the whole cross-reference table first.
         PdfPageRenderer renderer = await Task.Run(() => PdfPageRenderer.OpenAsync(path, password));
-        return DocumentGroup.Opened(Documents.Count, path, renderer, _pages.Count);
+        return DocumentGroup.Opened(_nextDocumentId++, path, renderer, _pages.Count);
+    }
+
+    /// <summary>
+    /// Takes a PDF and its pages out of the list, the grid and the counts, as one undo step. The
+    /// undo step holds the document, its renderer and its pages' ticks and rotations, so undoing
+    /// puts it back where it was exactly as it was. PdfPageRenderer has nothing to close:
+    /// Windows.Data.Pdf's PdfDocument is released when the last reference goes, which is when this
+    /// step falls off the undo stack.
+    /// </summary>
+    public void RemoveDocument(DocumentGroup document)
+    {
+        int position = Documents.IndexOf(document);
+        if (position < 0)
+        {
+            return;
+        }
+
+        Documents.RemoveAt(position);
+        RenumberPages();
+        _changeVersion++;
+        _undoStack.Push(() =>
+        {
+            // Added again since: a second copy would be a duplicate, and the new one is the user's.
+            if (Documents.Any(loaded => SamePath(loaded.Path, document.Path)))
+            {
+                return;
+            }
+
+            Documents.Insert(Math.Min(position, Documents.Count), document);
+            RenumberPages();
+        });
+    }
+
+    /// <summary>
+    /// Records a reorder the PDF list has already made in <see cref="Documents"/> (ListView's drag
+    /// moves the items itself), as one undo step; <paramref name="previousOrder"/> is the list as it
+    /// was before the drag. Nothing is recorded if the order didn't change.
+    /// </summary>
+    public void CommitReorder(IReadOnlyList<DocumentGroup> previousOrder)
+    {
+        if (previousOrder.SequenceEqual(Documents))
+        {
+            return;
+        }
+
+        RenumberPages();
+        _changeVersion++;
+        _undoStack.Push(() =>
+        {
+            // PDFs loaded since the drag aren't in previousOrder; they keep their place at the end.
+            List<DocumentGroup> restored =
+                [.. previousOrder.Where(Documents.Contains), .. Documents.Except(previousOrder)];
+            for (int i = 0; i < restored.Count; i++)
+            {
+                Documents.Move(Documents.IndexOf(restored[i]), i);
+            }
+
+            RenumberPages();
+        });
+    }
+
+    private static bool SamePath(string path, string other) =>
+        string.Equals(Path.GetFullPath(path), Path.GetFullPath(other), StringComparison.OrdinalIgnoreCase);
+
+    // Rebuilds the grid's page order from the list's document order.
+    private void RenumberPages()
+    {
+        _pages.Clear();
+        foreach (PageItem page in Documents.SelectMany(document => document.Pages))
+        {
+            page.Index = _pages.Count;
+            _pages.Add(page);
+        }
+
+        UpdatePageCounts();
+        ShowEmptyState = Documents.Count == 0;
+        PagesChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private DocumentGroup? Skip(string path, SkipReason reason)
@@ -279,6 +401,11 @@ public partial class MainViewModel : ObservableObject
 
     private void UpdatePageCounts()
     {
+        foreach (DocumentGroup document in Documents)
+        {
+            document.CheckedPageCount = document.Pages.Count(page => page.IsChecked);
+        }
+
         TotalPageCount = _pages.Count;
         CheckedPageCount = _pages.Count(page => page.IsChecked);
     }

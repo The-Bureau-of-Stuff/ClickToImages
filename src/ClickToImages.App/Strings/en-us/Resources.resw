@@ -87,6 +87,17 @@
   <data name="EmptyStateText.Text" xml:space="preserve"><value>Choose PDFs to see their pages</value></data>
   <data name="ChoosePdfsButton.Content" xml:space="preserve"><value>Choose PDFs&#8230;</value></data>
   <data name="ChoosePdfsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose PDFs</value></data>
+  <!-- PDF list -->
+  <data name="PdfsHeaderLabel.Text" xml:space="preserve"><value>PDFS</value></data>
+  <data name="DocumentDetailFormat" xml:space="preserve">
+    <value>{0} · {1} ticked</value>
+    <comment>A PDF's line in the list. {0} = "1 page" or "48 pages" (PageCountSingular / PageCountPluralFormat), {1} = how many of them are ticked</comment>
+  </data>
+  <data name="DocumentDetailFailed" xml:space="preserve"><value>Couldn't open</value></data>
+  <data name="RemoveDocumentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Remove this PDF</value></data>
+  <data name="RemoveDocumentButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Remove this PDF</value></data>
+  <data name="AddPdfsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Add PDFs</value></data>
+  <data name="AddPdfsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Add PDFs</value></data>
 
   <!-- Page grid -->
   <data name="PageCountSingular" xml:space="preserve"><value>1 page</value></data>
@@ -133,9 +144,17 @@
     <value>The file name pattern in Options can't be used. {0}</value>
     <comment>{0} = what is wrong with it, one of the NamingProblem* strings</comment>
   </data>
-  <data name="DuplicateNameMessage" xml:space="preserve">
-    <value>Two pages would both be saved as {0}. Add {{page}} or {{name}} to the file names in Options.</value>
-    <comment>{0} = the file path; {{page}} and {{name}} are literal tokens, the braces doubled for string.Format</comment>
+  <data name="DuplicateNameAddPageMessage" xml:space="preserve">
+    <value>Two pages would both be saved as {0}. Add {{page}} to the file names in Options.</value>
+    <comment>{0} = the file path; {{page}} is a literal token, the braces doubled for string.Format</comment>
+  </data>
+  <data name="DuplicateNameAddNameMessage" xml:space="preserve">
+    <value>Pages from two PDFs would both be saved as {0}. Add {{name}} to the file names in Options.</value>
+    <comment>{0} = the file path; {{name}} is a literal token, the braces doubled for string.Format</comment>
+  </data>
+  <data name="DuplicateNameRewordMessage" xml:space="preserve">
+    <value>Two pages would both be saved as {0}. Change the file names in Options, for example by putting a - between the tokens.</value>
+    <comment>{0} = the file path. Shown when the pattern has {name} and {page} but they run into each other or into {total} (so report1 page 2 and report page 12 both give report12)</comment>
   </data>
   <data name="ExportFailedFormat" xml:space="preserve">
     <value>The pages couldn't be saved: {0}</value>
@@ -153,7 +172,6 @@
   <data name="CloseConfirmDialog.PrimaryButtonText" xml:space="preserve"><value>Save</value></data>
   <data name="CloseConfirmDialog.SecondaryButtonText" xml:space="preserve"><value>Don't save</value></data>
   <data name="CloseConfirmDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
-  <data name="ExportSuccessInfoBar.Title" xml:space="preserve"><value>Saved</value></data>
   <data name="ExportedOneFolderFormat" xml:space="preserve">
     <value>{0} images saved to {1}</value>
     <comment>{0} = image count, {1} = folder path</comment>
@@ -166,8 +184,8 @@
     <value>{0} images saved into {1} folders</value>
     <comment>{0} = image count, {1} = folder count</comment>
   </data>
-  <data name="OpenExportedButton.Content" xml:space="preserve"><value>Open</value></data>
-  <data name="ShowInFolderButton.Content" xml:space="preserve"><value>Show in folder</value></data>
+  <data name="OpenExportedAction" xml:space="preserve"><value>Open</value></data>
+  <data name="ShowInFolderAction" xml:space="preserve"><value>Show in folder</value></data>
   <data name="UnreadablePagesFormat" xml:space="preserve">
     <value>{0} ticked page(s) couldn't be read and weren't saved: {1}</value>
     <comment>{0} = count, {1} = comma-separated "file.pdf p4" entries</comment>
@@ -207,8 +225,12 @@
     <comment>{0} = PDF file name</comment>
   </data>
 
-  <!-- Floating bottom stack -->
-  <data name="SkippedFilesInfoBar.Title" xml:space="preserve"><value>Some items were skipped</value></data>
+  <!-- Message bar (Bureau.Common MessageBar). Each message is a whole sentence: rows have no
+       title. -->
+  <data name="SkippedAlreadyAddedFormat" xml:space="preserve">
+    <value>already added: {0}</value>
+    <comment>{0} = PDF file name. A PDF that is already in the list, so it wasn't added a second time.</comment>
+  </data>
   <data name="SkippedFilesFormat" xml:space="preserve">
     <value>{0} item(s) skipped: {1}</value>
     <comment>{0} = count, {1} = comma-separated file names</comment>

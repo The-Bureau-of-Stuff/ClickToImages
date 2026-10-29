@@ -41,8 +41,12 @@ public sealed record ExportOptions
     [JsonIgnore]
     public FileNamePatternProblem? NamingProblem => FileNamePattern.FindProblem(NamingPattern);
 
-    /// <summary>Only valid while <see cref="NamingProblem"/> is null.</summary>
-    public string OutputPath(string pdfPath, int pageNumber, int pageCount) => Path.Combine(
-        OutputLocation.FolderFor(pdfPath, ChosenFolder),
-        new FileNamePattern(NamingPattern).FileName(pdfPath, pageNumber, pageCount, Resolution.Dpi(), Format));
+    public string OutputFolder(string pdfPath) => OutputLocation.FolderFor(pdfPath, ChosenFolder);
+
+    /// <summary>
+    /// <paramref name="documentName"/> fills <c>{name}</c> (see <see cref="FileNamePattern.FileName"/>).
+    /// Only valid while <see cref="NamingProblem"/> is null.
+    /// </summary>
+    public string FileName(string documentName, int pageNumber, int pageCount) =>
+        new FileNamePattern(NamingPattern).FileName(documentName, pageNumber, pageCount, Resolution.Dpi(), Format);
 }

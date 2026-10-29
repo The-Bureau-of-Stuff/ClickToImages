@@ -5,7 +5,7 @@ namespace ClickToImages.Core.Tests;
 
 public class FileNamePatternTests
 {
-    private const string Pdf = @"C:\docs\report.pdf";
+    private const string DocumentName = "report";
 
     [Theory]
     [InlineData(7, 9, PageImageFormat.Png, "report-p7.png")]
@@ -16,7 +16,7 @@ public class FileNamePatternTests
     {
         var pattern = new FileNamePattern(FileNamePattern.Default);
 
-        Assert.Equal(expected, pattern.FileName(Pdf, pageNumber, pageCount, 150, format));
+        Assert.Equal(expected, pattern.FileName(DocumentName,pageNumber, pageCount, 150, format));
     }
 
     [Fact]
@@ -24,15 +24,27 @@ public class FileNamePatternTests
     {
         var pattern = new FileNamePattern("{NAME} page {Page} of {total} @{dpi}dpi");
 
-        Assert.Equal("report page 03 of 12 @300dpi.png", pattern.FileName(Pdf, 3, 12, 300, PageImageFormat.Png));
+        Assert.Equal("report page 03 of 12 @300dpi.png", pattern.FileName(DocumentName,3, 12, 300, PageImageFormat.Png));
     }
 
     [Fact]
-    public void FileName_KeepsDotsInsideThePdfName()
+    public void FileName_KeepsDotsInsideTheDocumentName()
     {
         var pattern = new FileNamePattern(FileNamePattern.Default);
 
-        Assert.Equal("v1.2 notes-p1.png", pattern.FileName(@"C:\docs\v1.2 notes.pdf", 1, 1, 150, PageImageFormat.Png));
+        Assert.Equal("v1.2 notes-p1.png", pattern.FileName("v1.2 notes", 1, 1, 150, PageImageFormat.Png));
+    }
+
+    [Theory]
+    [InlineData("{name}-p{page}", true, true)]
+    [InlineData("{NAME} {Page}", true, true)]
+    [InlineData("{name}", false, true)]
+    [InlineData("scan {page} of {total}", true, false)]
+    public void NumbersPagesAndNamesDocument_FollowTheTokens(string text, bool numbersPages, bool namesDocument)
+    {
+        var pattern = new FileNamePattern(text);
+
+        Assert.Equal((numbersPages, namesDocument), (pattern.NumbersPages, pattern.NamesDocument));
     }
 
     [Theory]

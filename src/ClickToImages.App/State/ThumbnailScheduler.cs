@@ -38,6 +38,14 @@ public sealed class ThumbnailScheduler
         }
     }
 
+    // For after the grid is renumbered (a PDF removed, restored or moved): the pages still waiting
+    // are given again at their new indexes. Renders already running finish as they are.
+    public void Replace(IEnumerable<(int Index, int Document)> pages)
+    {
+        _queue.Clear();
+        Add(pages);
+    }
+
     public void SetVisibleRange(int firstVisibleIndex, int lastVisibleIndex) =>
         _queue.SetVisibleRange(firstVisibleIndex, lastVisibleIndex);
 

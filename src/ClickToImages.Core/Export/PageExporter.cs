@@ -5,6 +5,15 @@ namespace ClickToImages.Core.Export;
 // RotationDegrees is clockwise, applied to the image only.
 public sealed record PageExport(PdfPageRenderer Renderer, int PageNumber, int RotationDegrees, string OutputPath);
 
+public enum NameClashFix
+{
+    AddPage,
+    AddName,
+    Reword,
+}
+
+public sealed record NameClash(string OutputPath, NameClashFix Fix);
+
 public static class PageExporter
 {
     /// <summary>
@@ -113,6 +122,38 @@ public static class PageExporter
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return outputPaths.Select(Path.GetFullPath).FirstOrDefault(path => !seen.Add(path));
+    }
+
+    /// <summary>
+    /// The first output path two of <paramref name="pages"/> share, named by
+    /// <paramref name="pattern"/>, and the change to the pattern that would end it. Names from
+    /// <see cref="DocumentNames.Distinguish"/> never clash across PDFs while the pattern has
+    /// <c>{name}</c>, nor within a PDF while it has <c>{page}</c>; what is left is a pattern whose
+    /// tokens run together, which only rewording fixes.
+    /// </summary>
+    public static NameClash? FindNameClash(IReadOnlyList<PageExport> pages, FileNamePattern pattern)
+    {
+        var firstByPath = new Dictionary<string, PageExport>(StringComparer.OrdinalIgnoreCase);
+        foreach (PageExport page in pages)
+        {
+            string path = Path.GetFullPath(page.OutputPath);
+            if (firstByPath.TryAdd(path, page))
+            {
+                continue;
+            }
+
+            // A PDF has one renderer, so sharing it means sharing the PDF.
+            bool samePdf = ReferenceEquals(firstByPath[path].Renderer, page.Renderer);
+            NameClashFix fix = (samePdf, pattern) switch
+            {
+                (true, { NumbersPages: false }) => NameClashFix.AddPage,
+                (false, { NamesDocument: false }) => NameClashFix.AddName,
+                _ => NameClashFix.Reword,
+            };
+            return new NameClash(path, fix);
+        }
+
+        return null;
     }
 
     // A temp that was already moved is simply gone (File.Delete ignores a missing file), so this is

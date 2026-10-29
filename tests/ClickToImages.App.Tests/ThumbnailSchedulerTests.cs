@@ -71,6 +71,35 @@ public class ThumbnailSchedulerTests
         Assert.Equal([0, 1], _started);
     }
 
+    // A PDF removed or moved in the list renumbers the grid, so the waiting pages are swapped for
+    // ones at their new indexes; a stale index would render the wrong page or run off the end.
+    [Fact]
+    public void Replace_DropsThePagesWaitingAtOldIndexes()
+    {
+        ThumbnailScheduler scheduler = NewScheduler();
+        scheduler.Add(Pages(document: 0, first: 0, count: 3));
+
+        scheduler.Replace(Pages(document: 1, first: 10, count: 1));
+        Finish(0);
+        Finish(10);
+
+        Assert.Equal([0, 10], _started);
+    }
+
+    // The render already running isn't cancelled, and its document stays busy until it ends.
+    [Fact]
+    public void Replace_WhileAPageRenders_StillRendersOneAtATimePerDocument()
+    {
+        ThumbnailScheduler scheduler = NewScheduler();
+        scheduler.Add(Pages(document: 0, first: 0, count: 2));
+
+        scheduler.Replace(Pages(document: 0, first: 5, count: 1));
+
+        Assert.Equal([0], _started);
+        Finish(0);
+        Assert.Equal([0, 5], _started);
+    }
+
     private ThumbnailScheduler NewScheduler() => new(index =>
     {
         var render = new TaskCompletionSource();

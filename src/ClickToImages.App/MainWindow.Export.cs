@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Bureau.Common;
+using Bureau.Common.Messages;
 using ClickToImages.App.Diagnostics;
 using ClickToImages.App.State;
 using ClickToImages.App.ViewModels;
@@ -31,9 +32,6 @@ public sealed partial class MainWindow
     private CancellationTokenSource? _exportCancellation;
     private Task? _exportRun;
     private bool _closeConfirmed;
-
-    // The first image the last export wrote; what Open and Show in folder act on.
-    private string? _lastExportedPath;
 
     // Also subscribes the controls' handlers, last, so setting them here doesn't echo back.
     private void ShowOptionsInControls()
@@ -98,8 +96,8 @@ public sealed partial class MainWindow
 
         DocumentGroup? first = ViewModel.Documents.FirstOrDefault(document => !document.HasFailed);
         string pdfPath = first?.Path ?? ResourceLoader.GetString("ExamplePdfName") + ".pdf";
-        string fileName = new FileNamePattern(_options.NamingPattern).FileName(
-            pdfPath, 1, first?.PageCount ?? ExamplePageCount, _options.Resolution.Dpi(), _options.Format);
+        string fileName = _options.FileName(
+            Path.GetFileNameWithoutExtension(pdfPath), 1, first?.PageCount ?? ExamplePageCount);
         NamingExampleText.Text = string.Format(ResourceLoader.GetString("NamingExampleFormat"), fileName);
     }
 
@@ -170,7 +168,7 @@ public sealed partial class MainWindow
     // and the Store prompt must never reach them then (Bureau.Common RatingPrompt).
     private async Task ExportThenOfferRatingAsync()
     {
-        bool hadProblems = _launchSkippedNames.Count > 0
+        bool hadProblems = _skippedNames.Count > 0
             || ViewModel.SkippedDocuments.Count > 0
             || ViewModel.Documents.Any(document => document.HasFailed)
             || ViewModel.CheckedUnreadablePages().Count > 0;
@@ -205,10 +203,10 @@ public sealed partial class MainWindow
 
     private async Task<bool> PlanAndRunExportAsync()
     {
-        // A bar still saying "Saved" from the last export would read as this one's result.
-        ClearErrorMessage();
-        ExportSuccessInfoBar.IsOpen = false;
-        CopiedInfoBar.IsOpen = false;
+        // A row still saying "Saved" from the last export would read as this one's result.
+        Messages.Close(ErrorMessageKey);
+        Messages.Close(SavedMessageKey);
+        Messages.Close(CopiedMessageKey);
         if (ViewModel.CheckedPageCount == 0)
         {
             ShowErrorMessage(ResourceLoader.GetString("NothingCheckedMessage"));
@@ -232,9 +230,16 @@ public sealed partial class MainWindow
             return false;
         }
 
-        if (PageExporter.FirstDuplicatePath(exports.Select(export => export.OutputPath)) is { } duplicate)
+        if (PageExporter.FindNameClash(exports, new FileNamePattern(options.NamingPattern)) is { } clash)
         {
-            ShowErrorMessage(string.Format(ResourceLoader.GetString("DuplicateNameMessage"), duplicate));
+            // Each GetString spelled out, so ResourceKeyTests sees every key.
+            string format = clash.Fix switch
+            {
+                NameClashFix.AddPage => ResourceLoader.GetString("DuplicateNameAddPageMessage"),
+                NameClashFix.AddName => ResourceLoader.GetString("DuplicateNameAddNameMessage"),
+                _ => ResourceLoader.GetString("DuplicateNameRewordMessage"),
+            };
+            ShowErrorMessage(string.Format(format, clash.OutputPath));
             SetOptionsExpanded(true);
             return false;
         }
@@ -318,41 +323,36 @@ public sealed partial class MainWindow
         ExportProgressText.Text = string.Format(ResourceLoader.GetString("ExportProgressFormat"), done, total);
     }
 
+    // Open and Show in folder act on the first image written.
     private void ShowExportSuccess(IReadOnlyList<PageExport> exports)
     {
-        _lastExportedPath = exports[0].OutputPath;
+        string firstPath = exports[0].OutputPath;
         List<string> folders = exports.Select(export => Path.GetDirectoryName(export.OutputPath)!).Distinct().ToList();
-        ExportSuccessInfoBar.Message = exports.Count == 1
-            ? string.Format(ResourceLoader.GetString("ExportedOneImageFormat"), _lastExportedPath)
+        string text = exports.Count == 1
+            ? string.Format(ResourceLoader.GetString("ExportedOneImageFormat"), firstPath)
             : folders.Count == 1
                 ? string.Format(ResourceLoader.GetString("ExportedOneFolderFormat"), exports.Count, folders[0])
                 : string.Format(ResourceLoader.GetString("ExportedManyFoldersFormat"), exports.Count, folders.Count);
-        ExportSuccessInfoBar.IsOpen = true;
+        Messages.Show(
+            SavedMessageKey,
+            MessageSeverity.Success,
+            text,
+            new MessageAction(
+                ResourceLoader.GetString("OpenExportedAction"),
+                () => Process.Start(new ProcessStartInfo(firstPath) { UseShellExecute = true })),
+            new MessageAction(
+                ResourceLoader.GetString("ShowInFolderAction"),
+                () => Process.Start("explorer.exe", $"/select,\"{firstPath}\"")));
     }
 
     private void ReportUnreadablePages(IReadOnlyList<PageItem> pages)
     {
         string pageNames = string.Join(", ", pages.Select(page => string.Format(
             ResourceLoader.GetString("UnreadablePageFormat"), page.Document.FileName, page.PageNumber)));
-        SkippedFilesInfoBar.Message = string.Format(
-            ResourceLoader.GetString("UnreadablePagesFormat"), pages.Count, pageNames);
-        SkippedFilesInfoBar.IsOpen = true;
-    }
-
-    private void OpenExported_Click(object sender, RoutedEventArgs e)
-    {
-        if (_lastExportedPath is not null)
-        {
-            Process.Start(new ProcessStartInfo(_lastExportedPath) { UseShellExecute = true });
-        }
-    }
-
-    private void ShowExportedInFolder_Click(object sender, RoutedEventArgs e)
-    {
-        if (_lastExportedPath is not null)
-        {
-            Process.Start("explorer.exe", $"/select,\"{_lastExportedPath}\"");
-        }
+        Messages.Show(
+            SkippedMessageKey,
+            MessageSeverity.Warning,
+            string.Format(ResourceLoader.GetString("UnreadablePagesFormat"), pages.Count, pageNames));
     }
 
     // Closing mid-export cancels it, which deletes what it had written, and closes without asking:
@@ -423,7 +423,7 @@ public sealed partial class MainWindow
             TransparentBackground = false,
             RotationDegrees = page.RotationDegrees,
         };
-        CopiedInfoBar.IsOpen = false;
+        Messages.Close(CopiedMessageKey);
         using var image = new InMemoryRandomAccessStream();
         try
         {
@@ -448,8 +448,9 @@ public sealed partial class MainWindow
             return;
         }
 
-        CopiedInfoBar.Message = string.Format(
-            ResourceLoader.GetString("CopiedFormat"), page.PageNumber, page.Document.FileName);
-        CopiedInfoBar.IsOpen = true;
+        Messages.Show(
+            CopiedMessageKey,
+            MessageSeverity.Success,
+            string.Format(ResourceLoader.GetString("CopiedFormat"), page.PageNumber, page.Document.FileName));
     }
 }

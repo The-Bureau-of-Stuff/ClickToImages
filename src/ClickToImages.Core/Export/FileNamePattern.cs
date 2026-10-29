@@ -73,11 +73,18 @@ public sealed class FileNamePattern
         return null;
     }
 
+    // A usable pattern's braces always pair into known tokens, so a plain search is exact.
+    public bool NumbersPages => text.Contains("{page}", StringComparison.OrdinalIgnoreCase);
+
+    public bool NamesDocument => text.Contains("{name}", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// <c>{page}</c> is zero-padded to the width of the document's page count, so the files sort in
-    /// page order everywhere, not only in Explorer's natural sort.
+    /// <paramref name="documentName"/> fills <c>{name}</c>: the PDF's file name without its
+    /// extension, or the name <see cref="DocumentNames.Distinguish"/> gave it. <c>{page}</c> is
+    /// zero-padded to the width of the document's page count, so the files sort in page order
+    /// everywhere, not only in Explorer's natural sort.
     /// </summary>
-    public string FileName(string pdfPath, int pageNumber, int pageCount, int dpi, PageImageFormat format)
+    public string FileName(string documentName, int pageNumber, int pageCount, int dpi, PageImageFormat format)
     {
         string total = pageCount.ToString(CultureInfo.InvariantCulture);
         var name = new StringBuilder();
@@ -92,7 +99,7 @@ public sealed class FileNamePattern
             int close = text.IndexOf('}', i + 1);
             name.Append(text[(i + 1)..close].ToLowerInvariant() switch
             {
-                "name" => Path.GetFileNameWithoutExtension(pdfPath),
+                "name" => documentName,
                 "page" => pageNumber.ToString(CultureInfo.InvariantCulture).PadLeft(total.Length, '0'),
                 "total" => total,
                 _ => dpi.ToString(CultureInfo.InvariantCulture),
