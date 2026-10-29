@@ -47,3 +47,5 @@ First release on the Microsoft Store.
   listed as skipped without asking.
 - **One message bar** at the bottom of the window says what happened: saved, copied, skipped or
   went wrong. Each message has its own line and an icon for its type, and closes on its own.
+  Messages read naturally for one file or page as well as several: "Skipped notes.txt", "A ticked
+  page couldn't be read and wasn't saved: report.pdf p4", never "file(s)" or "page(s)".

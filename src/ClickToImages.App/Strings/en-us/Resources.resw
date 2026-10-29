@@ -186,9 +186,13 @@
   </data>
   <data name="OpenExportedAction" xml:space="preserve"><value>Open</value></data>
   <data name="ShowInFolderAction" xml:space="preserve"><value>Show in folder</value></data>
-  <data name="UnreadablePagesFormat" xml:space="preserve">
-    <value>{0} ticked page(s) couldn't be read and weren't saved: {1}</value>
-    <comment>{0} = count, {1} = comma-separated "file.pdf p4" entries</comment>
+  <data name="UnreadablePagesOneFormat" xml:space="preserve">
+    <value>A ticked page couldn't be read and wasn't saved: {0}</value>
+    <comment>{0} = one "file.pdf p4" entry (UnreadablePageFormat)</comment>
+  </data>
+  <data name="UnreadablePagesManyFormat" xml:space="preserve">
+    <value>{0} ticked pages couldn't be read and weren't saved: {1}</value>
+    <comment>{0} = count, always 2 or more (one page uses UnreadablePagesOneFormat), {1} = comma-separated "file.pdf p4" entries</comment>
   </data>
   <data name="UnreadablePageFormat" xml:space="preserve">
     <value>{0} p{1}</value>

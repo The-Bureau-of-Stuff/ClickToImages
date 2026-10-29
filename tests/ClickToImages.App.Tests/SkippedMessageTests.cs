@@ -1,4 +1,3 @@
-using System.Xml.Linq;
 using ClickToImages.App.ViewModels;
 
 namespace ClickToImages.App.Tests;
@@ -7,12 +6,7 @@ namespace ClickToImages.App.Tests;
 // formatter asks for that the .resw lacks throws.
 public class SkippedMessageTests
 {
-    private static readonly Dictionary<string, string> ReswValues = XDocument
-        .Load(Path.Combine(ResourceKeyTests.AppDirectory,"Strings", "en-us", "Resources.resw"))
-        .Root!.Elements("data")
-        .ToDictionary(data => (string)data.Attribute("name")!, data => (string)data.Element("value")!);
-
-    private static string GetString(string key) => ReswValues[key];
+    private static string GetString(string key) => ResourceKeyTests.ReswValues[key];
 
     [Fact]
     public void OnePlainSkip_ReadsSkippedAndTheName()

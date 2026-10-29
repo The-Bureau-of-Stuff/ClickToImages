@@ -345,12 +345,12 @@ public sealed partial class MainWindow
 
     private void ReportUnreadablePages(IReadOnlyList<PageItem> pages)
     {
-        string pageNames = string.Join(", ", pages.Select(page => string.Format(
-            ResourceLoader.GetString("UnreadablePageFormat"), page.Document.FileName, page.PageNumber)));
+        List<string> pageNames = pages.Select(page => string.Format(
+            ResourceLoader.GetString("UnreadablePageFormat"), page.Document.FileName, page.PageNumber)).ToList();
         Messages.Show(
             SkippedMessageKey,
             MessageSeverity.Warning,
-            string.Format(ResourceLoader.GetString("UnreadablePagesFormat"), pages.Count, pageNames));
+            UnreadablePagesMessage.Format(pageNames, ResourceLoader.GetString));
     }
 
     // Closing mid-export cancels it, which deletes what it had written, and closes without asking:

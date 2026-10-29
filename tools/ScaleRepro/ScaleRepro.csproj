@@ -6,8 +6,11 @@
        real app only in its content. run.ps1 sets the Repro* properties for the build-time variants
        and gives each its own bin and obj folder. -->
   <PropertyGroup>
+    <!-- Read from the app's csproj rather than written here, so the baseline moves when the app
+         does. Bureau.Common keeps its own reference in step with the app's. -->
+    <AppSdkVersion>$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\src\ClickToImages.App\ClickToImages.App.csproj')), '(?s).*Include="Microsoft\.WindowsAppSDK" Version="([^"]+)".*', '$1'))</AppSdkVersion>
     <ReproManifest Condition="'$(ReproManifest)' == ''">app</ReproManifest>
-    <ReproSdkVersion Condition="'$(ReproSdkVersion)' == ''">2.3.1</ReproSdkVersion>
+    <ReproSdkVersion Condition="'$(ReproSdkVersion)' == ''">$(AppSdkVersion)</ReproSdkVersion>
     <ReproSelfContained Condition="'$(ReproSelfContained)' == ''">false</ReproSelfContained>
     <!-- Microsoft.WindowsAppSDK.Runtime is only referenced by the 2.x SDKs; older ones bring the
          framework-dependent runtime check themselves. -->
@@ -61,13 +64,13 @@
   </PropertyGroup>
 
   <!-- The real shared chrome, not a copy: if the cause is in Bureau.Common, a copy could miss it.
-       Left out on another SDK version, because Bureau.Common's own 2.3.1 reference would pull the
-       app back up to 2.3.1; the round-1 switches that need it are then unavailable. -->
-  <PropertyGroup Condition="'$(ReproSdkVersion)' == '2.3.1'">
+       Left out on another SDK version, because Bureau.Common's own reference would pull the repro
+       back to the app's version; the round-1 switches that need it are then unavailable. -->
+  <PropertyGroup Condition="'$(ReproSdkVersion)' == '$(AppSdkVersion)'">
     <DefineConstants>$(DefineConstants);REPRO_BUREAU</DefineConstants>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(ReproSdkVersion)' == '2.3.1'">
+  <ItemGroup Condition="'$(ReproSdkVersion)' == '$(AppSdkVersion)'">
     <ProjectReference Include="..\..\external\Bureau.Common\src\Bureau.Common\Bureau.Common.csproj" />
   </ItemGroup>
 

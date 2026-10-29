@@ -8,13 +8,15 @@ namespace ClickToImages.App.Tests;
 // instead. Ported from Bureau.Common's ResourceKeyTests.
 public partial class ResourceKeyTests
 {
-    internal static readonly string AppDirectory = FindAppDirectory();
+    private static readonly string AppDirectory = FindAppDirectory();
 
-    private static readonly HashSet<string> ReswKeys = XDocument
+    // Name to value, for tests that format with the .resw's own wording.
+    internal static readonly Dictionary<string, string> ReswValues = XDocument
         .Load(Path.Combine(AppDirectory, "Strings", "en-us", "Resources.resw"))
         .Root!.Elements("data")
-        .Select(data => (string)data.Attribute("name")!)
-        .ToHashSet();
+        .ToDictionary(data => (string)data.Attribute("name")!, data => (string)data.Element("value")!);
+
+    private static readonly IReadOnlyCollection<string> ReswKeys = ReswValues.Keys;
 
     public static TheoryData<string> SourceFiles(string pattern)
     {
