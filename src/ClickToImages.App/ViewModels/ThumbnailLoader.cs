@@ -13,9 +13,10 @@ internal sealed class ThumbnailLoader
     private readonly IReadOnlyList<PageItem> _pages;
     private readonly ThumbnailScheduler _scheduler;
 
-    // Every page this has been given, and those of them still owed a render. A removed PDF's pages
-    // stay in both, so an undo that brings it back neither renders its pages again nor loses one
-    // that was still waiting.
+    // The pages in the grid at the last Refresh, and those of them still owed a render. A removed
+    // PDF's pages are dropped from both, so nothing here keeps it (and its renderer) alive once its
+    // undo step goes; if an undo brings it back, its pages are new again, and only the ones whose
+    // first render never finished (IsLoading) are queued.
     private readonly HashSet<PageItem> _known = [];
     private readonly HashSet<PageItem> _unrendered = [];
 
@@ -30,19 +31,19 @@ internal sealed class ThumbnailLoader
         _scheduler = new ThumbnailScheduler(index => RenderThumbnailAsync(_pages[index]));
     }
 
-    // Call after every MainViewModel.PagesChanged: new pages are taken on, and the queue is rebuilt
-    // at the pages' current indexes, from those still in the grid.
+    // Call after every MainViewModel.PagesChanged: new pages are taken on, removed ones forgotten,
+    // and the queue is rebuilt at the pages' current indexes.
     public void Refresh()
     {
-        foreach (PageItem page in _pages.Where(_known.Add))
+        foreach (PageItem page in _pages.Where(page => _known.Add(page) && page.IsLoading))
         {
             _unrendered.Add(page);
         }
 
-        _scheduler.Replace(_unrendered.Where(IsInGrid).Select(page => (page.Index, page.Document.Id)));
+        _known.IntersectWith(_pages);
+        _unrendered.IntersectWith(_pages);
+        _scheduler.Replace(_unrendered.Select(page => (page.Index, page.Document.Id)));
     }
-
-    private bool IsInGrid(PageItem page) => page.Index < _pages.Count && _pages[page.Index] == page;
 
     public void SetVisibleRange(int firstVisibleIndex, int lastVisibleIndex) =>
         _scheduler.SetVisibleRange(firstVisibleIndex, lastVisibleIndex);

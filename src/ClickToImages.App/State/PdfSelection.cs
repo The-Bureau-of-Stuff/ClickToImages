@@ -34,9 +34,20 @@ public sealed record PdfSelection(IReadOnlyList<string> PdfPaths, IReadOnlyList<
         return new PdfSelection(pdfPaths, skippedNames);
     }
 
+    // A folder that can't be listed is skipped by name, as one with no PDF is; the shell extension
+    // reads it with an error_code and ends up in the same place.
     private static void ExpandFolder(string folder, List<string> pdfPaths, List<string> skippedNames)
     {
-        string[] files = Directory.GetFiles(folder);
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            files = [];
+        }
+
         List<string> pdfs = files.Where(SupportedExtensions.Includes).ToList();
         if (pdfs.Count == 0)
         {

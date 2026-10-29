@@ -98,6 +98,16 @@ public partial class MainViewModel : ObservableObject
             .ToList();
     }
 
+    /// <summary>
+    /// Whether loading or rendering let the user down: a PDF skipped for its password or
+    /// encryption, one that wouldn't open, or a ticked page that couldn't be read. The rating
+    /// prompt stays away then. A PDF skipped as already added is no failure and doesn't count.
+    /// </summary>
+    public bool HasLoadProblems() =>
+        SkippedDocuments.Any(skipped => skipped.Reason != SkipReason.AlreadyAdded)
+        || Documents.Any(document => document.HasFailed)
+        || CheckedUnreadablePages().Count > 0;
+
     public IReadOnlyList<PageItem> CheckedUnreadablePages() =>
         _pages.Where(page => page.IsChecked && page.HasError).ToList();
 
@@ -200,7 +210,7 @@ public partial class MainViewModel : ObservableObject
     /// undo step holds the document, its renderer and its pages' ticks and rotations, so undoing
     /// puts it back where it was exactly as it was. PdfPageRenderer has nothing to close:
     /// Windows.Data.Pdf's PdfDocument is released when the last reference goes, which is when this
-    /// step falls off the undo stack.
+    /// step (and any reorder step listing the PDF) falls off the undo stack, and the GC runs.
     /// </summary>
     public void RemoveDocument(DocumentGroup document)
     {
@@ -211,7 +221,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         Documents.RemoveAt(position);
-        RenumberPages();
+        SyncPagesToDocuments();
         _changeVersion++;
         _undoStack.Push(() =>
         {
@@ -222,7 +232,7 @@ public partial class MainViewModel : ObservableObject
             }
 
             Documents.Insert(Math.Min(position, Documents.Count), document);
-            RenumberPages();
+            SyncPagesToDocuments();
         });
     }
 
@@ -238,7 +248,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        RenumberPages();
+        SyncPagesToDocuments();
         _changeVersion++;
         _undoStack.Push(() =>
         {
@@ -250,15 +260,16 @@ public partial class MainViewModel : ObservableObject
                 Documents.Move(Documents.IndexOf(restored[i]), i);
             }
 
-            RenumberPages();
+            SyncPagesToDocuments();
         });
     }
 
     private static bool SamePath(string path, string other) =>
         string.Equals(Path.GetFullPath(path), Path.GetFullPath(other), StringComparison.OrdinalIgnoreCase);
 
-    // Rebuilds the grid's page order from the list's document order.
-    private void RenumberPages()
+    // Rebuilds the grid's pages, their indexes, the counts and the empty state from the list's
+    // documents, then says so.
+    private void SyncPagesToDocuments()
     {
         _pages.Clear();
         foreach (PageItem page in Documents.SelectMany(document => document.Pages))

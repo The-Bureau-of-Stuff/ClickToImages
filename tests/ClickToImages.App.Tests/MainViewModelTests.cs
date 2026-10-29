@@ -87,6 +87,42 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal([SkipReason.AlreadyAdded], viewModel.SkippedDocuments.Select(skipped => skipped.Reason));
     }
 
+    // The rating prompt rule: dropping a PDF twice is no failure, so it mustn't hold the prompt back.
+    [Fact]
+    public async Task HasLoadProblems_OnlyADuplicateSkipped_IsFalse()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+
+        await viewModel.LoadAsync([viewModel.Documents[0].Path]);
+
+        Assert.NotEmpty(viewModel.SkippedDocuments);
+        Assert.False(viewModel.HasLoadProblems());
+    }
+
+    [Fact]
+    public async Task HasLoadProblems_ADeclinedPassword_IsTrue()
+    {
+        string locked = Path.Combine(_folder, "locked.pdf");
+        TestPdf.WriteEncrypted(locked, "secret", "owner", (200, 300, 0));
+        var viewModel = new MainViewModel(_ => Task.FromResult<string?>(null));
+
+        await viewModel.LoadAsync([locked, WritePdf("plain.pdf", 1)]);
+
+        Assert.True(viewModel.HasLoadProblems());
+    }
+
+    [Fact]
+    public async Task HasLoadProblems_APdfThatWontOpen_IsTrue()
+    {
+        string corrupt = Path.Combine(_folder, "broken.pdf");
+        File.WriteAllText(corrupt, "not a PDF at all");
+        var viewModel = new MainViewModel();
+
+        await viewModel.LoadAsync([corrupt]);
+
+        Assert.True(viewModel.HasLoadProblems());
+    }
+
     [Fact]
     public async Task RemoveDocument_TakesItsPagesOutOfTheGridAndCounts_AndRenumbersTheRest()
     {

@@ -266,8 +266,12 @@ public sealed partial class MainWindow : Window
     private void DocumentsList_DragItemsStarting(object sender, DragItemsStartingEventArgs e) =>
         _orderBeforeDrag = [.. ViewModel.Documents];
 
-    private void DocumentsList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) =>
+    // Emptied afterwards so it doesn't keep a since-removed PDF alive.
+    private void DocumentsList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
         ViewModel.CommitReorder(_orderBeforeDrag);
+        _orderBeforeDrag = [];
+    }
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
