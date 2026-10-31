@@ -16,8 +16,14 @@ namespace ClickToImages.Core.Rendering;
 public sealed class PdfPageRenderer
 {
     // Wide enough that the measured scale is accurate to 1/10000, so a 600-DPI A3 page still
-    // lands within a pixel; one pixel tall so the probe render costs next to nothing.
-    private const uint ScaleProbeWidth = 10_000;
+    // lands within a pixel. One pixel tall, but not free: on a scanned page Windows.Data.Pdf keeps
+    // about 90 MB for the process's life after a probe this wide (measured on an A4 300-DPI scan).
+    private const uint ExactScaleProbeWidth = 10_000;
+
+    // Accurate to 1/1000: within a pixel or so for the grid's thumbnails and a full-screen
+    // preview, which is all RenderScaledPngAsync promises. On the same scan it keeps about 15 MB,
+    // which took a 200-page grid's peak working set down by about 70 MB.
+    private const uint ScaledScaleProbeWidth = 1_000;
 
     private readonly PdfDocument document;
     private readonly SemaphoreSlim pageGate = new(1, 1);
@@ -138,7 +144,7 @@ public sealed class PdfPageRenderer
         try
         {
             using PdfPage page = document.GetPage(pageIndex);
-            scaledRenderScale ??= await MeasureRenderScaleAsync(page, cancellationToken);
+            scaledRenderScale ??= await MeasureRenderScaleAsync(page, ScaledScaleProbeWidth, cancellationToken);
             double longEdgeViewUnits = longEdgePixels / scaledRenderScale.Value;
 
             // Setting only one destination dimension keeps the page's aspect ratio.
@@ -177,7 +183,7 @@ public sealed class PdfPageRenderer
         PdfPage page, PageRenderSettings settings, CancellationToken cancellationToken)
     {
         (uint width, uint height) = PixelSize(page.Size, settings.Dpi);
-        double renderScale = await MeasureRenderScaleAsync(page, cancellationToken);
+        double renderScale = await MeasureRenderScaleAsync(page, ExactScaleProbeWidth, cancellationToken);
         var options = new PdfPageRenderOptions
         {
             DestinationWidth = (uint)Math.Ceiling(width / renderScale),
@@ -212,13 +218,14 @@ public sealed class PdfPageRenderer
         return bitmap;
     }
 
-    private static async Task<double> MeasureRenderScaleAsync(PdfPage page, CancellationToken cancellationToken)
+    private static async Task<double> MeasureRenderScaleAsync(
+        PdfPage page, uint probeWidth, CancellationToken cancellationToken)
     {
         using var probe = new InMemoryRandomAccessStream();
-        var options = new PdfPageRenderOptions { DestinationWidth = ScaleProbeWidth, DestinationHeight = 1 };
+        var options = new PdfPageRenderOptions { DestinationWidth = probeWidth, DestinationHeight = 1 };
         await page.RenderToStreamAsync(probe, options).AsTask(cancellationToken);
         BitmapDecoder decoder = await BitmapDecoder.CreateAsync(probe).AsTask(cancellationToken);
-        return (double)decoder.PixelWidth / ScaleProbeWidth;
+        return (double)decoder.PixelWidth / probeWidth;
     }
 
     /// <summary>

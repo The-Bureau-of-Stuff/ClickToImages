@@ -46,6 +46,22 @@ public sealed class MainViewModelTests : IDisposable
         Assert.False(viewModel.ShowEmptyState);
     }
 
+    // Windows' message for it is "The text associated with this error code could not be found ...
+    // Invalid file, zero length. 0x8004808e", which the header showed under "Couldn't open this PDF."
+    [Fact]
+    public async Task LoadAsync_ZeroLengthPdf_FailsWithNoSystemMessageToShow()
+    {
+        string empty = Path.Combine(_folder, "empty.pdf");
+        File.WriteAllBytes(empty, []);
+        var viewModel = new MainViewModel();
+
+        await viewModel.LoadAsync([empty]);
+
+        DocumentGroup group = viewModel.Documents.Single();
+        Assert.True(group.HasFailed);
+        Assert.Null(group.ErrorMessage);
+    }
+
     // The "+" button and drag-and-drop: a second batch goes after the first, even when it sorts
     // before it, and keeps the first's checks.
     [Fact]
@@ -124,7 +140,17 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal([corrupt], reported);
     }
 
-    // The rating prompt rule: dropping a PDF twice is no failure, so it mustn't hold the prompt back.
+    // The rating prompt rule (Gavin, 2026-10-31): turning away a file the app doesn't take is no
+    // failure, so it mustn't hold the prompt back.
+    [Fact]
+    public async Task HasLoadProblems_OnlyAnUnsupportedFileSkipped_IsFalse()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+
+        Assert.False(viewModel.HasLoadProblems(["notes.txt", "Photos"]));
+    }
+
+    // Nor is dropping a PDF that is already open.
     [Fact]
     public async Task HasLoadProblems_OnlyADuplicateSkipped_IsFalse()
     {
@@ -133,19 +159,7 @@ public sealed class MainViewModelTests : IDisposable
         await viewModel.LoadAsync([viewModel.Documents[0].Path]);
 
         Assert.NotEmpty(viewModel.SkippedDocuments);
-        Assert.False(viewModel.HasLoadProblems());
-    }
-
-    [Fact]
-    public async Task HasLoadProblems_ADeclinedPassword_IsTrue()
-    {
-        string locked = Path.Combine(_folder, "locked.pdf");
-        TestPdf.WriteEncrypted(locked, "secret", "owner", (200, 300, 0));
-        var viewModel = new MainViewModel(_ => Task.FromResult<string?>(null));
-
-        await viewModel.LoadAsync([locked, WritePdf("plain.pdf", 1)]);
-
-        Assert.True(viewModel.HasLoadProblems());
+        Assert.False(viewModel.HasLoadProblems([]));
     }
 
     [Fact]
@@ -157,7 +171,39 @@ public sealed class MainViewModelTests : IDisposable
 
         await viewModel.LoadAsync([corrupt]);
 
-        Assert.True(viewModel.HasLoadProblems());
+        Assert.True(viewModel.HasLoadProblems([]));
+    }
+
+    // A PDF dragged out of a zip has no path, so the window skips it by name; it is still a PDF
+    // that couldn't be opened, unlike the unsupported file beside it.
+    [Fact]
+    public async Task HasLoadProblems_APdfSkippedByNameForHavingNoPath_IsTrue()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+
+        Assert.True(viewModel.HasLoadProblems(["notes.txt", "Report.PDF"]));
+    }
+
+    [Fact]
+    public async Task HasLoadProblems_ADeclinedPassword_IsTrue()
+    {
+        string locked = Path.Combine(_folder, "locked.pdf");
+        TestPdf.WriteEncrypted(locked, "secret", "owner", (200, 300, 0));
+        var viewModel = new MainViewModel(_ => Task.FromResult<string?>(null));
+
+        await viewModel.LoadAsync([locked, WritePdf("plain.pdf", 1)]);
+
+        Assert.True(viewModel.HasLoadProblems([]));
+    }
+
+    [Fact]
+    public async Task HasLoadProblems_ATickedPageThatCouldntBeRead_IsTrue()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+
+        viewModel.Pages[2].HasError = true;
+
+        Assert.True(viewModel.HasLoadProblems([]));
     }
 
     [Fact]

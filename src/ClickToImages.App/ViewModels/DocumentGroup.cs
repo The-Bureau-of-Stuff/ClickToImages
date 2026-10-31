@@ -32,8 +32,7 @@ public sealed partial class DocumentGroup : ObservableObject
 
     public Exception? OpenFailure { get; }
 
-    // The system's reason, when it gives one: a corrupt PDF fails with an empty message.
-    public string? ErrorMessage => OpenFailure?.Message;
+    public string? ErrorMessage => OpenFailure is null ? null : PdfOpenFailures.ReadableReason(OpenFailure);
 
     public IReadOnlyList<PageItem> Pages { get; private set; } = [];
 

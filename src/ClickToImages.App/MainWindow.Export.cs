@@ -163,13 +163,12 @@ public sealed partial class MainWindow
     private async void SaveButton_Click(object sender, RoutedEventArgs e) => await ExportThenOfferRatingAsync();
 
     // Only an export the user asked for directly, never the save-then-close path, where a Store
-    // dialog would hold the closing window open. And only a clean one: an unsupported file skipped,
-    // or any of MainViewModel.HasLoadProblems, means this session let the user down, and the Store
-    // prompt must never reach them then (Bureau.Common RatingPrompt). A PDF skipped as already
-    // added is not a problem.
+    // dialog would hold the closing window open. And only a clean one: any of
+    // MainViewModel.HasLoadProblems means this session let the user down, and the Store prompt must
+    // never reach them then (Bureau.Common RatingPrompt).
     private async Task ExportThenOfferRatingAsync()
     {
-        bool hadProblems = _skippedNames.Count > 0 || ViewModel.HasLoadProblems();
+        bool hadProblems = ViewModel.HasLoadProblems(_skippedNames);
         if (await ExportAsync() && !hadProblems)
         {
             await RatingPrompt.RequestOnceAsync(this);

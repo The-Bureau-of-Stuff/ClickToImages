@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using ClickToImages.App.State;
+using ClickToImages.Core;
 using ClickToImages.Core.Export;
 using ClickToImages.Core.Rendering;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -106,10 +107,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>
     /// Whether loading or rendering let the user down: a PDF skipped for its password or
     /// encryption, one that wouldn't open, or a ticked page that couldn't be read. The rating
-    /// prompt stays away then. A PDF skipped as already added is no failure and doesn't count.
+    /// prompt stays away then (Gavin, 2026-10-31). Turning away a file of a type the app doesn't
+    /// take is no failure, nor is a PDF skipped as already added. <paramref name="skippedNames"/>
+    /// is the window's skipped-by-name list: a PDF in it had no path on disk (inside a zip,
+    /// say), so it couldn't be opened and counts.
     /// </summary>
-    public bool HasLoadProblems() =>
-        SkippedDocuments.Any(skipped => skipped.Reason != SkipReason.AlreadyAdded)
+    public bool HasLoadProblems(IEnumerable<string> skippedNames) =>
+        skippedNames.Any(SupportedExtensions.Includes)
+        || SkippedDocuments.Any(skipped => skipped.Reason != SkipReason.AlreadyAdded)
         || Documents.Any(document => document.HasFailed)
         || CheckedUnreadablePages().Count > 0;
 

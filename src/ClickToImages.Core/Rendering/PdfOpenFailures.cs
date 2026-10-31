@@ -30,4 +30,23 @@ public static class PdfOpenFailures
         COMException { HResult: Aes256Encryption } => PdfOpenProblem.UnsupportedEncryption,
         _ => null,
     };
+
+    /// <summary>
+    /// The system's reason for an open failure, fit to show under "Couldn't open this PDF.": the
+    /// first paragraph of a file-system error ("Access is denied."), or null when the PDF itself
+    /// is bad. Windows.Data.Pdf's own HRESULTs (0x8004xxxx) have no system message text, so their
+    /// message is empty or reads "The text associated with this error code could not be found.
+    /// Invalid file, zero length. 0x8004808e".
+    /// </summary>
+    public static string? ReadableReason(Exception exception)
+    {
+        const int FacilityWin32 = 7;
+        if ((exception.HResult >> 16 & 0x1FFF) != FacilityWin32)
+        {
+            return null;
+        }
+
+        string firstParagraph = exception.Message.Split('\r', '\n')[0].Trim();
+        return firstParagraph.Length == 0 ? null : firstParagraph;
+    }
 }

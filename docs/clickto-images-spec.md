@@ -102,8 +102,14 @@ items exist **only in ClickTo: PDF today**, so they will not appear in a port fr
   install and links to `ms-windows-store://assoc/?FileExt=<ext>`.
 - **Diagnostics**: a daily log, newest 14 kept, never sent anywhere; an unhandled-exception
   handler that keeps the window alive; About → Open logs folder.
-- **Rating prompt**: `RatingPrompt.RequestOnceAsync` only after a save the user started that had
-  no errors and no skipped files.
+- **Rating prompt**: `RatingPrompt.RequestOnceAsync` only after a save the user started, and
+  never in a session with an error: a PDF that wouldn't open (or had no path on disk), a password
+  or encryption skip, or a ticked page that couldn't be read. Turning away a file of an
+  unsupported type is not an error, and neither is a PDF skipped as already added (Gavin,
+  2026-10-31). Known gap (2026-10-31): a folder that can't be listed (rare, e.g. an unreachable
+  network share) is skipped by name like a folder with no PDF in it, so it doesn't hold the
+  prompt back. Telling the two apart would mean changing `PdfSelection` and the shell
+  extension's folder expansion.
 - **Localization from the first button**: every user-facing string — tooltips and
   `AutomationProperties.Name` included — in `Strings/en-us/Resources.resw`, with
   `<PRIResource Include="Strings\**\*.resw" />` in the csproj, which is not there by default.
@@ -431,6 +437,15 @@ Implementation notes:
   in M1: 20 A4 pages at 600 DPI peaked at 517 MB in 19.5 s; without that GC they reached
   1,052 MB. An A3 page at 600 DPI will likely exceed 600 MB on its own; not yet measured.
 - Export must be cancellable between pages and must delete partial output on cancel.
+
+**Known limitation: large scans (decided 2026-10-31).** The 600 MB peak applies to the test set
+above. Peak memory grows with the PDF's file size: Windows.Data.Pdf keeps the file's pages it
+has read in the working set, and its own per-page memory grows with them. Larger scans are not
+covered by the budget. Measured 2026-10-28 on 0.7.0, the installed Debug build, before the
+0.7.8 probe fix: a 90 MB 200-page scan peaked at 687 MB, and a 350 MB one at 1.19 GB, with
+tiles 187-200 still loading at 12 s. 0.7.8 takes about 70 MB off every scan's peak by
+narrowing the thumbnails' render-scale probe, which leaves the 90 MB scan at an estimated
+~615 MB (not re-measured). Not pursued further for 1.0.0.
 
 ---
 
