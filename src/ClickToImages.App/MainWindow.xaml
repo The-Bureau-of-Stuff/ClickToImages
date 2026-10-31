@@ -6,6 +6,7 @@
     xmlns:vm="using:ClickToImages.App.ViewModels"
     xmlns:converters="using:ClickToImages.App.Converters"
     xmlns:about="using:Bureau.Common.About"
+    xmlns:help="using:Bureau.Common.Help"
     xmlns:messages="using:Bureau.Common.Messages">
 
     <!-- PDFs dropped anywhere on the window are added, in the empty state too. -->
@@ -28,7 +29,7 @@
         </Grid.RowDefinitions>
 
         <!-- Toolbar (app-conventions.md → Window layout): selection tools left; the checked-page
-             count, the primary action and About right. -->
+             count, the primary action, Help and About right. -->
         <Grid Grid.Row="0" Padding="12,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -86,6 +87,7 @@
                     IsEnabled="False"
                     Click="SaveButton_Click"
                     Style="{StaticResource AccentButtonStyle}"/>
+                <help:HelpButton Click="HelpButton_Click"/>
                 <Button
                     x:Uid="AboutButton"
                     Style="{StaticResource IconButtonStyle}"

@@ -16,8 +16,8 @@ First release on the Microsoft Store.
 - **See every page.** Pages appear as thumbnails in a grid, under a heading for each PDF with
   its name and page count. The pages you're looking at load first, so even a 200-page scan is
   ready to work with in seconds.
-- **Pick the pages you want.** Every page has a tick box and starts ticked. Select all pages,
-  none, or the opposite of the current choice, or just the odd or even pages for double-sided
+- **Pick the pages you want.** Every page has a tick box and starts ticked. Tick all pages,
+  none, or swap ticked and unticked, or just the odd or even pages for double-sided
   scans. Or type pages and ranges such as `1-4, 7, 12-`. With several PDFs open, page numbers
   count within each PDF.
 - **Turn sideways pages.** Rotate any page 90° either way, from its tile, the preview or the R
@@ -46,6 +46,8 @@ First release on the Microsoft Store.
   password is never saved. A PDF whose password is wrong, or that you skip, is listed as skipped
   and the others open as usual. PDFs with AES-256 encryption, which Windows can't open, are
   listed as skipped without asking.
+- **Help built in.** Press F1, or the **?** button beside About, for short topics on every part
+  of the app and a table of keyboard shortcuts. Help comes with the app and works offline.
 - **One message bar** at the bottom of the window says what happened: saved, copied, skipped or
   went wrong. Each message has its own line and an icon for its type, and closes on its own.
   Messages read naturally for one file or page as well as several: "Skipped notes.txt", "A ticked

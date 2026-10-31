@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Bureau.Common;
+using Bureau.Common.Help;
 using Bureau.Common.Messages;
 using ClickToImages.App.Converters;
 using ClickToImages.App.Diagnostics;
@@ -109,6 +110,7 @@ public sealed partial class MainWindow : Window
         // controls or the toolbar. GridView marks arrow keys (and some others) handled before a
         // plain KeyDown handler sees them (lessons.md); handledEventsToo keeps them reachable.
         RootGrid.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(RootGrid_KeyDown), true);
+        HelpKey.Attach(RootGrid, ShowHelp);
     }
 
     public MainViewModel ViewModel { get; }
@@ -335,6 +337,13 @@ public sealed partial class MainWindow : Window
     }
 
     private async void AboutButton_Click(object sender, RoutedEventArgs e) => await ShowDialogAsync(AboutDialog);
+
+    private void HelpButton_Click(object sender, RoutedEventArgs e) => ShowHelp();
+
+    private void ShowHelp() => HelpWindow.Show(
+        this,
+        ResourceLoader.GetString("WindowTitle"),
+        HelpTopics.Load(ResourceLoader.GetString, HelpTopicKeys.InOrder));
 
     // Only one ContentDialog can be open per window, and ShowAsync throws if another still is
     // (lessons.md). The window has four, and a password prompt can come up mid-load while the
