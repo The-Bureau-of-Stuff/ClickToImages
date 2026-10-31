@@ -25,7 +25,8 @@ First release on the Microsoft Store.
 - **Look closer.** Double-click a page, or use its magnifier, for a full-size preview. Step
   through pages with the arrow keys, and tick or untick the page from there.
 - **Undo** up to twenty steps with Ctrl+Z. A whole "select odd pages" counts as one step.
-- **A PDF that can't be opened** shows why under its own heading, and the others load as usual.
+- **A PDF that can't be opened** says so under its own heading, with the reason when Windows
+  gives one (such as "Access is denied."), and the others load as usual.
 - **Save the ticked pages as images.** PNG, JPEG (with a quality slider) or TIFF, at Screen
   (96 DPI), Good (150 DPI, the default), Print (300 DPI) or Maximum (600 DPI). PNG can have a
   transparent background.
