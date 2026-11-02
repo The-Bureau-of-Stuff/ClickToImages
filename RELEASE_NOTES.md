@@ -5,7 +5,7 @@
 First release on the Microsoft Store.
 
 - **Right-click to start.** Select PDFs, or a folder of them, in File Explorer, right-click, and
-  choose **Export pages as images**.
+  choose **Export pages as images**. Or open the app from Start and use **Choose PDFs**.
 - **Add more PDFs as you go.** Drag PDFs or folders onto the window, or use the round **+** button
   once some are open. They join the ones already there. A folder adds the PDFs directly inside it,
   as the right-click menu does. A PDF that's already open isn't added twice; the message bar says
@@ -24,7 +24,8 @@ First release on the Microsoft Store.
   key (Shift+R turns the other way). Only the exported image turns; your PDF is never changed.
 - **Look closer.** Double-click a page, or use its magnifier, for a full-size preview. Step
   through pages with the arrow keys, and tick or untick the page from there.
-- **Undo** up to twenty steps with Ctrl+Z. A whole "select odd pages" counts as one step.
+- **Undo** up to twenty steps with Ctrl+Z: ticks, rotations, and removing or reordering PDFs.
+  Ticking all the odd pages at once counts as one step.
 - **A PDF that can't be opened** says so under its own heading, with the reason when Windows
   gives one (such as "Access is denied."), and the others load as usual.
 - **Save the ticked pages as images.** PNG, JPEG (with a quality slider) or TIFF, at Screen
@@ -40,7 +41,7 @@ First release on the Microsoft Store.
 - **Open or show the result** from the bar that appears when the save is done.
 - **Copy one page** from its tile straight to the clipboard, to paste into an email or a
   document without saving a file.
-- **Press Enter** to save, and get asked before closing a window whose selection hasn't been
+- **Press Enter** to save, and get asked before closing a window whose ticked pages haven't been
   saved.
 - **Password-protected PDFs** ask for their password once, showing which PDF it is for. The
   password is never saved. A PDF whose password is wrong, or that you skip, is listed as skipped
@@ -49,6 +50,8 @@ First release on the Microsoft Store.
 - **Help built in.** Press F1, or the **?** button beside About, for short topics on every part
   of the app and a table of keyboard shortcuts. Help comes with the app and works offline.
 - **One message bar** at the bottom of the window says what happened: saved, copied, skipped or
-  went wrong. Each message has its own line and an icon for its type, and closes on its own.
+  went wrong. Each message has its own line, an icon for its type and its own ✕ to close it.
   Messages read naturally for one file or page as well as several: "Skipped notes.txt", "A ticked
   page couldn't be read and wasn't saved: report.pdf p4", never "file(s)" or "page(s)".
+- **Stays on your PC.** The app never connects to the internet and sends nothing anywhere. Your
+  PDFs are only read, never changed, moved or deleted.
