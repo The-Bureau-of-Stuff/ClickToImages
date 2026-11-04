@@ -1,6 +1,6 @@
 # ClickTo: Images — Release notes
 
-## 1.0.0 — unreleased
+## 1.0.0 — not yet released
 
 First release on the Microsoft Store.
 
@@ -43,7 +43,8 @@ First release on the Microsoft Store.
 - **Copy one page** from its tile straight to the clipboard, to paste into an email or a
   document without saving a file.
 - **Press Enter** to save, and get asked before closing a window whose ticked pages haven't been
-  saved.
+  saved. Save waits until every PDF has finished opening; choosing Save as you close waits for
+  them too, then saves and closes.
 - **Password-protected PDFs** ask for their password once, showing which PDF it is for. The
   password is never saved. A PDF whose password is wrong, or that you skip, is listed as skipped
   and the others open as usual. PDFs with AES-256 encryption, which Windows can't open, are

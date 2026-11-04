@@ -13,13 +13,13 @@
        for this app (docs/store/clickto-images-listing.md, read 2026-10-02); Publisher is per
        account, so it is the same as every ClickTo app's. Publisher must match the dev cert's
        Subject exactly for Add-AppxPackage to accept a local sideload. -->
-  <!-- 0.x until the first Store release (spec §0.5), moving with Directory.Build.props. AppX
+  <!-- 1.0.0 is the first Store release (spec §0.5); moves with Directory.Build.props. AppX
        refuses to install a version lower than or equal to one already registered for this
        Name+Publisher, so bump forward from here, never back. -->
   <Identity
     Name="TheBureauofStuff.ClickToImages"
     Publisher="CN=6ACAA7C7-CCDB-4E63-ABCE-1383DE9B3AE4"
-    Version="0.7.10.0" />
+    Version="1.0.0.0" />
 
   <Properties>
     <!-- Must match a name reserved in Partner Center character-for-character, or
