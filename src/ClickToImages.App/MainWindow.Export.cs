@@ -157,7 +157,7 @@ public sealed partial class MainWindow
         OptionsHeaderChevron.Glyph = expanded ? "" : "";
     }
 
-    private void RefreshSaveButton() => SaveButton.IsEnabled = ViewModel.CheckedPageCount > 0 && ViewModel.CanEdit;
+    private void RefreshSaveButton() => SaveButton.IsEnabled = ViewModel.CanSave;
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e) => await ExportThenOfferRatingAsync();
 

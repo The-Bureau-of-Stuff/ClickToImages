@@ -371,6 +371,44 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(6, viewModel.TotalPageCount);
     }
 
+    // A save that started part-way through a load would export a list still changing under it.
+    [Fact]
+    public async Task Save_WhileALoadRuns_IsRefusedUntilItEnds()
+    {
+        string locked = Path.Combine(_folder, "locked.pdf");
+        TestPdf.WriteEncrypted(locked, "secret", "owner", (200, 300, 0));
+        var finishPassword = new TaskCompletionSource<string?>();
+        var viewModel = new MainViewModel(askPassword: _ => finishPassword.Task);
+        await viewModel.LoadAsync([WritePdf("first.pdf", 1)]);
+        List<bool> canSaveSeen = [];
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.CanSave))
+            {
+                canSaveSeen.Add(viewModel.CanSave);
+            }
+        };
+        bool saveRan = false;
+
+        // The password prompt holds the load open for as long as the test likes.
+        Task load = viewModel.LoadAsync([locked]);
+
+        Assert.False(viewModel.CanSave);
+        Assert.False(await viewModel.RunSaveAsync(() =>
+        {
+            saveRan = true;
+            return Task.FromResult(true);
+        }));
+        Assert.False(saveRan);
+
+        finishPassword.SetResult(null);
+        await load;
+
+        Assert.True(viewModel.CanSave);
+        Assert.Equal([false, true], canSaveSeen);
+        Assert.True(await viewModel.RunSaveAsync(() => Task.FromResult(true)));
+    }
+
     // Every editing control's IsEnabled binding hangs on this notification, not on reading CanEdit.
     [Fact]
     public async Task RunSaveAsync_RaisesCanEditChanged_OnEntryAndExit()

@@ -273,12 +273,14 @@ public sealed partial class MainWindow : Window
                 ? ""
                 : string.Format(
                     ResourceLoader.GetString("CheckedPagesFormat"), ViewModel.CheckedPageCount, ViewModel.TotalPageCount);
-            RefreshSaveButton();
         }
         else if (e.PropertyName is nameof(MainViewModel.CanEdit))
         {
-            RefreshSaveButton();
             RefreshOptionDependents();
+        }
+        else if (e.PropertyName is nameof(MainViewModel.CanSave))
+        {
+            RefreshSaveButton();
         }
     }
 

@@ -29,6 +29,10 @@ public partial class MainViewModel : ObservableObject
     private int _nextDocumentId;
     private bool _isSaving;
 
+    // LoadAsync calls not yet finished, counting those still waiting their turn: a flag set and
+    // cleared by each call would read false in the gap between one batch and the next.
+    private int _pendingLoads;
+
     // Completed when the running save ends, for a load that arrives during it. Continuations run
     // asynchronously so the load doesn't run inside RunSaveAsync's finally, ahead of its return.
     private TaskCompletionSource _saveEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -59,6 +63,7 @@ public partial class MainViewModel : ObservableObject
     private bool _showEmptyState = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSave))]
     private int _checkedPageCount;
 
     [ObservableProperty]
@@ -82,20 +87,28 @@ public partial class MainViewModel : ObservableObject
             if (SetProperty(ref _isSaving, value))
             {
                 OnPropertyChanged(nameof(CanEdit));
+                OnPropertyChanged(nameof(CanSave));
             }
         }
     }
 
     public bool CanEdit => !IsSaving;
 
+    // While any PDF is still opening, so a save never starts part-way through a load and the list
+    // can't change under it, as in ClickTo: PDF (Gavin, 2026-11-04).
+    public bool IsLoadingDocuments => _pendingLoads > 0;
+
+    public bool CanSave => CheckedPageCount > 0 && !IsSaving && !IsLoadingDocuments;
+
     /// <summary>
     /// Runs <paramref name="save"/> with editing locked, and unlocks however it ends: done,
-    /// cancelled or failed. False, without running it, while another save holds the lock: a second
-    /// Enter (one that also dismissed the Replace dialog, say) mustn't start a save alongside it.
+    /// cancelled or failed. False, without running it, while PDFs are still loading or another save
+    /// holds the lock: a second Enter (one that also dismissed the Replace dialog, say) mustn't start
+    /// a save alongside it. Nothing checked is left to <paramref name="save"/>, which says so.
     /// </summary>
     public async Task<bool> RunSaveAsync(Func<Task<bool>> save)
     {
-        if (IsSaving)
+        if (IsSaving || IsLoadingDocuments)
         {
             return false;
         }
@@ -177,13 +190,13 @@ public partial class MainViewModel : ObservableObject
     // duplicate check reads Documents as each PDF comes up, not as the batch started: an undo
     // during the batch (of a removal, say) can put a PDF back that the batch also holds. The
     // batch's own set catches a repeat within it, even of a PDF that was skipped and never listed.
-    // A batch already loading when a save starts finishes: it is what the user asked for before.
-    // One that reaches here during a save (a folder dropped just before Save, still being listed
-    // off the UI thread) waits for the save to end, then loads, so the list holds still meanwhile
-    // and the files aren't lost (Gavin, 2026-11-04). It waits holding its turn, so later loads
-    // still go in the order they came.
+    // A save can't start while a batch loads (CanSave). One that reaches here during a save (a
+    // folder dropped just before Save, still being listed off the UI thread) waits for the save to
+    // end, then loads, so the list holds still meanwhile and the files aren't lost (Gavin,
+    // 2026-11-04). It waits holding its turn, so later loads still go in the order they came.
     public async Task LoadAsync(IEnumerable<string> pdfPaths)
     {
+        SetPendingLoads(_pendingLoads + 1);
         await _loadTurn.WaitAsync();
         while (IsSaving)
         {
@@ -217,6 +230,18 @@ public partial class MainViewModel : ObservableObject
         {
             ShowEmptyState = Documents.Count == 0;
             _loadTurn.Release();
+            SetPendingLoads(_pendingLoads - 1);
+        }
+    }
+
+    private void SetPendingLoads(int count)
+    {
+        bool wasLoading = IsLoadingDocuments;
+        _pendingLoads = count;
+        if (IsLoadingDocuments != wasLoading)
+        {
+            OnPropertyChanged(nameof(IsLoadingDocuments));
+            OnPropertyChanged(nameof(CanSave));
         }
     }
 
