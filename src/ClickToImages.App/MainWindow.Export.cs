@@ -26,9 +26,6 @@ public sealed partial class MainWindow
 
     private ExportOptions _options = AppSettings.Load();
 
-    // From the first click of Save to the end of the export, dialogs included, so a second Enter
-    // (one that also dismissed the Replace dialog, say) can't start an export alongside it.
-    private bool _isExporting;
     private CancellationTokenSource? _exportCancellation;
     private Task? _exportRun;
     private bool _closeConfirmed;
@@ -68,10 +65,12 @@ public sealed partial class MainWindow
         RefreshOptionDependents();
     }
 
+    // The other option controls bind IsEnabled to CanEdit; these two also depend on the format, so
+    // they are set here, and again when a save starts or ends.
     private void RefreshOptionDependents()
     {
-        JpegQualitySlider.IsEnabled = _options.Format == PageImageFormat.Jpeg;
-        TransparentCheckBox.IsEnabled = _options.Format.SupportsTransparency();
+        JpegQualitySlider.IsEnabled = ViewModel.CanEdit && _options.Format == PageImageFormat.Jpeg;
+        TransparentCheckBox.IsEnabled = ViewModel.CanEdit && _options.Format.SupportsTransparency();
 
         bool chosenFolder = _options.OutputLocation == OutputLocation.ChosenFolder;
         ChooseFolderButton.Visibility = chosenFolder ? Visibility.Visible : Visibility.Collapsed;
@@ -158,7 +157,7 @@ public sealed partial class MainWindow
         OptionsHeaderChevron.Glyph = expanded ? "" : "";
     }
 
-    private void RefreshSaveButton() => SaveButton.IsEnabled = ViewModel.CheckedPageCount > 0 && !_isExporting;
+    private void RefreshSaveButton() => SaveButton.IsEnabled = ViewModel.CheckedPageCount > 0 && ViewModel.CanEdit;
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e) => await ExportThenOfferRatingAsync();
 
@@ -177,26 +176,9 @@ public sealed partial class MainWindow
 
     private void CancelExportButton_Click(object sender, RoutedEventArgs e) => _exportCancellation?.Cancel();
 
-    // True only when every planned image was written.
-    private async Task<bool> ExportAsync()
-    {
-        if (_isExporting)
-        {
-            return false;
-        }
-
-        _isExporting = true;
-        RefreshSaveButton();
-        try
-        {
-            return await PlanAndRunExportAsync();
-        }
-        finally
-        {
-            _isExporting = false;
-            RefreshSaveButton();
-        }
-    }
+    // True only when every planned image was written. Locked from the first click of Save to the end
+    // of the export, dialogs included.
+    private Task<bool> ExportAsync() => ViewModel.RunSaveAsync(PlanAndRunExportAsync);
 
     private async Task<bool> PlanAndRunExportAsync()
     {
@@ -370,7 +352,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (!ViewModel.HasUnsavedChanges || _isExporting)
+        if (!ViewModel.HasUnsavedChanges || ViewModel.IsSaving)
         {
             return;
         }

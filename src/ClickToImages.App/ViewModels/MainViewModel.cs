@@ -27,6 +27,7 @@ public partial class MainViewModel : ObservableObject
     private int _changeVersion;
     private int _exportedVersion;
     private int _nextDocumentId;
+    private bool _isSaving;
 
     // Without askPassword, a password-protected PDF is skipped without asking.
     public MainViewModel(Func<string, Task<string?>>? askPassword = null, Action<string, Exception>? openFailed = null)
@@ -66,7 +67,48 @@ public partial class MainViewModel : ObservableObject
 
     public int ChangeVersion => _changeVersion;
 
-    // version is the ChangeVersion the export started from, so edits made while it ran still count.
+    // Editing is locked for the whole of a save in every ClickTo app (Gavin, 2026-11-04): every
+    // edit below returns early while this is set, and the window binds its editing controls to
+    // CanEdit. Scrolling, the preview, Copy and Cancel stay usable.
+    public bool IsSaving
+    {
+        get => _isSaving;
+        private set
+        {
+            if (SetProperty(ref _isSaving, value))
+            {
+                OnPropertyChanged(nameof(CanEdit));
+            }
+        }
+    }
+
+    public bool CanEdit => !IsSaving;
+
+    /// <summary>
+    /// Runs <paramref name="save"/> with editing locked, and unlocks however it ends: done,
+    /// cancelled or failed. False, without running it, while another save holds the lock: a second
+    /// Enter (one that also dismissed the Replace dialog, say) mustn't start a save alongside it.
+    /// </summary>
+    public async Task<bool> RunSaveAsync(Func<Task<bool>> save)
+    {
+        if (IsSaving)
+        {
+            return false;
+        }
+
+        IsSaving = true;
+        try
+        {
+            return await save();
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    // version is the ChangeVersion the export started from, so an edit made while it ran would still
+    // count. Editing is locked during a save now, so this is only a second line of defence.
     public void MarkExported(int version) => _exportedVersion = version;
 
     /// <summary>
@@ -129,8 +171,14 @@ public partial class MainViewModel : ObservableObject
     // duplicate check reads Documents as each PDF comes up, not as the batch started: an undo
     // during the batch (of a removal, say) can put a PDF back that the batch also holds. The
     // batch's own set catches a repeat within it, even of a PDF that was skipped and never listed.
+    // A batch already loading when a save starts finishes: it is what the user asked for before.
     public async Task LoadAsync(IEnumerable<string> pdfPaths)
     {
+        if (IsSaving)
+        {
+            return;
+        }
+
         await _loadTurn.WaitAsync();
         ShowEmptyState = false;
         try
@@ -231,7 +279,7 @@ public partial class MainViewModel : ObservableObject
     public void RemoveDocument(DocumentGroup document)
     {
         int position = Documents.IndexOf(document);
-        if (position < 0)
+        if (position < 0 || IsSaving)
         {
             return;
         }
@@ -255,7 +303,10 @@ public partial class MainViewModel : ObservableObject
     /// <summary>
     /// Records a reorder the PDF list has already made in <see cref="Documents"/> (ListView's drag
     /// moves the items itself), as one undo step; <paramref name="previousOrder"/> is the list as it
-    /// was before the drag. Nothing is recorded if the order didn't change.
+    /// was before the drag. Nothing is recorded if the order didn't change. ListView raises the
+    /// move as a Remove then an Insert, never a Move, so this compares orders rather than watching
+    /// for one. Not refused while saving, unlike the other edits: the window turns row dragging off
+    /// then, and a move the list had already made must still reach the grid.
     /// </summary>
     public void CommitReorder(IReadOnlyList<DocumentGroup> previousOrder)
     {
@@ -338,11 +389,11 @@ public partial class MainViewModel : ObservableObject
     /// Checks exactly the pages <paramref name="rangeText"/> names (<c>1-4, 7, 12-</c>), in every
     /// document, and unchecks the rest. It is validated against the longest document, so a page
     /// past the end of a shorter one simply isn't there. False, changing nothing, when the text
-    /// isn't a valid range.
+    /// isn't a valid range, or while a save runs.
     /// </summary>
     public bool TryCheckRange(string rangeText)
     {
-        if (_pages.Count == 0)
+        if (_pages.Count == 0 || IsSaving)
         {
             return false;
         }
@@ -363,7 +414,7 @@ public partial class MainViewModel : ObservableObject
 
     public void Rotate(IReadOnlyList<PageItem> pages, bool clockwise)
     {
-        if (pages.Count == 0)
+        if (pages.Count == 0 || IsSaving)
         {
             return;
         }
@@ -393,7 +444,7 @@ public partial class MainViewModel : ObservableObject
 
     public void Undo()
     {
-        if (_undoStack.TryPop(out Action? action))
+        if (!IsSaving && _undoStack.TryPop(out Action? action))
         {
             _changeVersion++;
             action?.Invoke();
@@ -405,6 +456,11 @@ public partial class MainViewModel : ObservableObject
     // flipping the same pages back is the undo.
     private void ApplyChecks(IEnumerable<PageItem> pages, Func<PageItem, bool> shouldBeChecked)
     {
+        if (IsSaving)
+        {
+            return;
+        }
+
         List<PageItem> changed = pages.Where(page => page.IsChecked != shouldBeChecked(page)).ToList();
         if (changed.Count == 0)
         {

@@ -275,6 +275,11 @@ public sealed partial class MainWindow : Window
                     ResourceLoader.GetString("CheckedPagesFormat"), ViewModel.CheckedPageCount, ViewModel.TotalPageCount);
             RefreshSaveButton();
         }
+        else if (e.PropertyName is nameof(MainViewModel.CanEdit))
+        {
+            RefreshSaveButton();
+            RefreshOptionDependents();
+        }
     }
 
     // The empty state's Choose PDFs and the "+" both land here, and both add.
@@ -301,9 +306,10 @@ public sealed partial class MainWindow : Window
         await LoadPdfsAsync(files.Select(file => file.Path).ToList());
     }
 
+    // Refused while a save runs, so the cursor says no rather than the drop doing nothing.
     private void RootGrid_DragOver(object sender, DragEventArgs e)
     {
-        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        if (ViewModel.CanEdit && e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
         }
@@ -402,13 +408,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // The checkbox has already toggled itself; this records the change, undoably.
+    // The checkbox has already toggled itself; this records the change, undoably. Set back from the
+    // page afterwards, so a toggle the view model refused (during a save) doesn't stay showing.
     private void PageCheckBox_Click(object sender, RoutedEventArgs e)
     {
         var checkBox = (CheckBox)sender;
         if (checkBox.Tag is PageItem page)
         {
             ViewModel.SetPageChecked(page, checkBox.IsChecked == true);
+            checkBox.IsChecked = page.IsChecked;
         }
     }
 
@@ -596,6 +604,7 @@ public sealed partial class MainWindow : Window
         if (_previewItem is not null)
         {
             ViewModel.SetPageChecked(_previewItem, PreviewCheckBox.IsChecked == true);
+            RefreshPreviewState();
         }
     }
 

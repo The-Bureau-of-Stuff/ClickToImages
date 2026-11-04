@@ -37,7 +37,8 @@ First release on the Microsoft Store.
   with the same name saved to one folder are told apart the way Explorer does it: `report-p1.png`
   and `report (2)-p1.png`. Your options are remembered.
 - **Nothing half-done.** A progress bar shows how far a save has got, and Cancel stops it and
-  removes every image it had written. Existing images are only replaced after you say so.
+  removes every image it had written. Existing images are only replaced after you say so. The
+  list, ticks, rotations and options can't be changed while a save runs.
 - **Open or show the result** from the bar that appears when the save is done.
 - **Copy one page** from its tile straight to the clipboard, to paste into an email or a
   document without saving a file.

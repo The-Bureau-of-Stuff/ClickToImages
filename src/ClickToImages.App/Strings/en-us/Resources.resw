@@ -328,6 +328,8 @@ It uses the resolution from Options and the page's rotation, so it matches what 
   <data name="HelpCancellingTitle" xml:space="preserve"><value>Cancelling a save</value></data>
   <data name="HelpCancellingBody" xml:space="preserve"><value>While a save runs, a progress bar shows how many pages are done. Cancel stops it.
 
+Until the save ends, the list of PDFs, the pages' ticks and rotations, and Options can't be changed, and Undo waits too. You can still scroll, preview pages and copy a page.
+
 Nothing is left behind: the images are only put in place once every page has been made, so a cancelled save leaves no images, and no existing ones are replaced.</value></data>
 
   <data name="HelpPasswordsTitle" xml:space="preserve"><value>Password-protected PDFs</value></data>

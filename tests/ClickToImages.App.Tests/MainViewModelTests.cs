@@ -300,6 +300,117 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(0, viewModel.Pages[0].RotationDegrees);
     }
 
+    // What WinUI's ListView actually does on a row drag (Bureau.Common lessons.md): Remove then
+    // Insert, never Move. The window takes the order before from DragItemsStarting, which the list
+    // raises because CanDragItems is on, and commits on DragItemsCompleted.
+    [Fact]
+    public async Task CommitReorder_AfterARemoveThenInsertDrag_IsOneUndoStep()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        await viewModel.LoadAsync([WritePdf("third.pdf", 1)]);
+        viewModel.Rotate([viewModel.Pages[0]], clockwise: true);
+        List<DocumentGroup> before = [.. viewModel.Documents];
+
+        DocumentGroup dragged = viewModel.Documents[2];
+        viewModel.Documents.RemoveAt(2);
+        viewModel.Documents.Insert(0, dragged);
+        viewModel.CommitReorder(before);
+        viewModel.Undo();
+
+        Assert.Equal(["long.pdf", "short.pdf", "third.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Equal("long.pdf", viewModel.Pages[0].Document.FileName);
+        Assert.Equal(90, viewModel.Pages[0].RotationDegrees);
+    }
+
+    [Fact]
+    public async Task Edits_DuringASave_AreIgnored()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        viewModel.Rotate([viewModel.Pages[1]], clockwise: true);
+        string added = WritePdf("added.pdf", 1);
+        int versionBefore = viewModel.ChangeVersion;
+
+        await viewModel.RunSaveAsync(async () =>
+        {
+            Assert.False(viewModel.CanEdit);
+            viewModel.SetPageChecked(viewModel.Pages[0], false);
+            viewModel.CheckOddPages();
+            Assert.False(viewModel.TryCheckRange("1"));
+            viewModel.Rotate([viewModel.Pages[2]], clockwise: true);
+            viewModel.RemoveDocument(viewModel.Documents[0]);
+            viewModel.Undo();
+            await viewModel.LoadAsync([added]);
+            return true;
+        });
+
+        Assert.Equal(["long.pdf", "short.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Equal((5, 5), (viewModel.CheckedPageCount, viewModel.TotalPageCount));
+        Assert.Equal([0, 90, 0, 0, 0], viewModel.Pages.Select(page => page.RotationDegrees));
+        Assert.Equal(versionBefore, viewModel.ChangeVersion);
+    }
+
+    // The window's export catches the cancellation and returns false, as here.
+    [Fact]
+    public async Task Editing_ComesBackAfterACancelledSave()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        using var cancellation = new CancellationTokenSource();
+
+        Task<bool> save = viewModel.RunSaveAsync(async () =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellation.Token);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+        });
+        Assert.False(viewModel.CanEdit);
+        cancellation.Cancel();
+
+        Assert.False(await save);
+        Assert.True(viewModel.CanEdit);
+        viewModel.SetPageChecked(viewModel.Pages[0], false);
+        Assert.Equal(4, viewModel.CheckedPageCount);
+    }
+
+    // An exception that escapes the save, not one the window turns into an error message.
+    [Fact]
+    public async Task Editing_ComesBackAfterAFailedSave()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+
+        await Assert.ThrowsAsync<IOException>(() => viewModel.RunSaveAsync(() => throw new IOException("disk full")));
+
+        Assert.True(viewModel.CanEdit);
+        viewModel.Rotate([viewModel.Pages[0]], clockwise: true);
+        Assert.Equal(90, viewModel.Pages[0].RotationDegrees);
+    }
+
+    [Fact]
+    public async Task RunSaveAsync_WhileASaveRuns_DoesNotStartASecond()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        bool secondRan = false;
+
+        bool first = await viewModel.RunSaveAsync(async () =>
+        {
+            Assert.False(await viewModel.RunSaveAsync(() =>
+            {
+                secondRan = true;
+                return Task.FromResult(true);
+            }));
+            return true;
+        });
+
+        Assert.True(first);
+        Assert.False(secondRan);
+        Assert.False(viewModel.IsSaving);
+    }
+
     [Fact]
     public async Task DocumentCheckedPageCount_FollowsTicksAndUndo()
     {
