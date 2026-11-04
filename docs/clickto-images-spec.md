@@ -497,10 +497,12 @@ Certification Kit.
 - [x] A folder selection expands non-recursively to the PDFs inside it (0.7.0 MSIX's DLL, Invoke
   called directly: folder with a.pdf, B.PDF, .txt, .png and Sub\deep.pdf listed a.pdf and B.PDF,
   skipped the .txt and .png, left out deep.pdf; folder + file mixes merged; 2026-10-28)
-- [ ] A 200-page document loads and displays thumbnails within the §5 budget (installed 0.7.0,
-  2026-10-28, 200-page A4 300-DPI scan at 52 MB: first 30 by ~3.0 s, all 200 by 11.6 s, both in
-  budget, but peak working set 607-616 MB against 600 and window visible 626-637 ms against 500.
-  At 90 MB: 687 MB peak; at 350 MB: 1.19 GB peak and tiles 187-200 still loading at 12 s)
+- [x] A 200-page document loads and displays thumbnails within the §5 budget (installed 0.7.10
+  Release, 2026-11-04, generated 200-page A4 300-DPI scan at 52 MB, 9 runs: peak working set
+  499-506 MB, first 30 by 2.35-2.65 s, all 200 by 10.2-11.6 s, window visible 447-517 ms with 8 of
+  9 under 500 and a median of ~462; Gavin passed it on these numbers. Earlier, installed 0.7.0
+  Debug, 2026-10-28: peak 607-616 MB and window 626-637 ms. Larger scans are the §5 known
+  limitation: 80 MB peaked at 573-584 MB, 307 MB at ~1,027 MB with all 200 by 12.2-18.0 s)
 - [x] Odd / even / range selection produce exactly the expected page sets (0.7.0 view model,
   15- and 4-page PDFs: odd, even, invert, `1-4, 7, 12-`, `14-` exact; 7 bad ranges rejected
   unchanged; `2, 5-6` exported exactly those 4 files, 2026-10-28)
