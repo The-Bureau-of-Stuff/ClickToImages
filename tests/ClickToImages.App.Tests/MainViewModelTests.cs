@@ -327,10 +327,9 @@ public sealed class MainViewModelTests : IDisposable
     {
         MainViewModel viewModel = await LoadLongAndShortAsync();
         viewModel.Rotate([viewModel.Pages[1]], clockwise: true);
-        string added = WritePdf("added.pdf", 1);
         int versionBefore = viewModel.ChangeVersion;
 
-        await viewModel.RunSaveAsync(async () =>
+        await viewModel.RunSaveAsync(() =>
         {
             Assert.False(viewModel.CanEdit);
             viewModel.SetPageChecked(viewModel.Pages[0], false);
@@ -339,14 +338,60 @@ public sealed class MainViewModelTests : IDisposable
             viewModel.Rotate([viewModel.Pages[2]], clockwise: true);
             viewModel.RemoveDocument(viewModel.Documents[0]);
             viewModel.Undo();
-            await viewModel.LoadAsync([added]);
-            return true;
+            return Task.FromResult(true);
         });
 
         Assert.Equal(["long.pdf", "short.pdf"], viewModel.Documents.Select(document => document.FileName));
         Assert.Equal((5, 5), (viewModel.CheckedPageCount, viewModel.TotalPageCount));
         Assert.Equal([0, 90, 0, 0, 0], viewModel.Pages.Select(page => page.RotationDegrees));
         Assert.Equal(versionBefore, viewModel.ChangeVersion);
+    }
+
+    // A folder dropped just before Save reaches LoadAsync only once it has been listed, by which
+    // time the save may be running. Its PDFs must arrive after the save, not be dropped.
+    [Fact]
+    public async Task LoadAsync_DuringASave_WaitsForItThenLoads()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        string added = WritePdf("added.pdf", 1);
+        var finishSave = new TaskCompletionSource<bool>();
+
+        Task<bool> save = viewModel.RunSaveAsync(() => finishSave.Task);
+        Task load = viewModel.LoadAsync([added]);
+        await Task.Delay(200);
+
+        Assert.False(load.IsCompleted);
+        Assert.Equal(["long.pdf", "short.pdf"], viewModel.Documents.Select(document => document.FileName));
+
+        finishSave.SetResult(true);
+        await save;
+        await load.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(["long.pdf", "short.pdf", "added.pdf"], viewModel.Documents.Select(document => document.FileName));
+        Assert.Equal(6, viewModel.TotalPageCount);
+    }
+
+    // Every editing control's IsEnabled binding hangs on this notification, not on reading CanEdit.
+    [Fact]
+    public async Task RunSaveAsync_RaisesCanEditChanged_OnEntryAndExit()
+    {
+        MainViewModel viewModel = await LoadLongAndShortAsync();
+        List<bool> canEditSeen = [];
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.CanEdit))
+            {
+                canEditSeen.Add(viewModel.CanEdit);
+            }
+        };
+
+        await viewModel.RunSaveAsync(() =>
+        {
+            Assert.Equal([false], canEditSeen);
+            return Task.FromResult(true);
+        });
+
+        Assert.Equal([false, true], canEditSeen);
     }
 
     // The window's export catches the cancellation and returns false, as here.

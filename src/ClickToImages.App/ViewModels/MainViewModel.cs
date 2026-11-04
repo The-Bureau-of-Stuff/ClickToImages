@@ -29,6 +29,10 @@ public partial class MainViewModel : ObservableObject
     private int _nextDocumentId;
     private bool _isSaving;
 
+    // Completed when the running save ends, for a load that arrives during it. Continuations run
+    // asynchronously so the load doesn't run inside RunSaveAsync's finally, ahead of its return.
+    private TaskCompletionSource _saveEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     // Without askPassword, a password-protected PDF is skipped without asking.
     public MainViewModel(Func<string, Task<string?>>? askPassword = null, Action<string, Exception>? openFailed = null)
     {
@@ -96,6 +100,7 @@ public partial class MainViewModel : ObservableObject
             return false;
         }
 
+        _saveEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         IsSaving = true;
         try
         {
@@ -104,6 +109,7 @@ public partial class MainViewModel : ObservableObject
         finally
         {
             IsSaving = false;
+            _saveEnded.TrySetResult();
         }
     }
 
@@ -172,14 +178,18 @@ public partial class MainViewModel : ObservableObject
     // during the batch (of a removal, say) can put a PDF back that the batch also holds. The
     // batch's own set catches a repeat within it, even of a PDF that was skipped and never listed.
     // A batch already loading when a save starts finishes: it is what the user asked for before.
+    // One that reaches here during a save (a folder dropped just before Save, still being listed
+    // off the UI thread) waits for the save to end, then loads, so the list holds still meanwhile
+    // and the files aren't lost (Gavin, 2026-11-04). It waits holding its turn, so later loads
+    // still go in the order they came.
     public async Task LoadAsync(IEnumerable<string> pdfPaths)
     {
-        if (IsSaving)
+        await _loadTurn.WaitAsync();
+        while (IsSaving)
         {
-            return;
+            await _saveEnded.Task;
         }
 
-        await _loadTurn.WaitAsync();
         ShowEmptyState = false;
         try
         {
