@@ -33,6 +33,9 @@ public partial class MainViewModel : ObservableObject
     // cleared by each call would read false in the gap between one batch and the next.
     private int _pendingLoads;
 
+    // Completed when _pendingLoads falls to zero; a fresh one each time it rises from zero.
+    private TaskCompletionSource _loadsEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     // Completed when the running save ends, for a load that arrives during it. Continuations run
     // asynchronously so the load doesn't run inside RunSaveAsync's finally, ahead of its return.
     private TaskCompletionSource _saveEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -238,11 +241,39 @@ public partial class MainViewModel : ObservableObject
     {
         bool wasLoading = IsLoadingDocuments;
         _pendingLoads = count;
-        if (IsLoadingDocuments != wasLoading)
+        if (IsLoadingDocuments == wasLoading)
         {
-            OnPropertyChanged(nameof(IsLoadingDocuments));
-            OnPropertyChanged(nameof(CanSave));
+            return;
         }
+
+        if (IsLoadingDocuments)
+        {
+            _loadsEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        else
+        {
+            _loadsEnded.TrySetResult();
+        }
+
+        OnPropertyChanged(nameof(IsLoadingDocuments));
+        OnPropertyChanged(nameof(CanSave));
+    }
+
+    /// <summary>
+    /// Waits until no PDF is loading, then runs <paramref name="save"/> as
+    /// <see cref="RunSaveAsync"/> does. Only the close dialog's Save waits like this: the user has
+    /// already chosen to leave, so a "not yet" would strand them (Gavin, 2026-11-04). The Save
+    /// button and Enter are refused while loading instead. A load that starts while this waits is
+    /// waited for too. Cancelling the wait throws OperationCanceledException without saving.
+    /// </summary>
+    public async Task<bool> RunSaveAfterLoadingAsync(Func<Task<bool>> save, CancellationToken cancellationToken)
+    {
+        while (IsLoadingDocuments)
+        {
+            await _loadsEnded.Task.WaitAsync(cancellationToken);
+        }
+
+        return await RunSaveAsync(save);
     }
 
     // Null when the PDF is skipped rather than shown. A password-protected one gets exactly one

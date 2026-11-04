@@ -375,8 +375,6 @@ public sealed class MainViewModelTests : IDisposable
     [Fact]
     public async Task Save_WhileALoadRuns_IsRefusedUntilItEnds()
     {
-        string locked = Path.Combine(_folder, "locked.pdf");
-        TestPdf.WriteEncrypted(locked, "secret", "owner", (200, 300, 0));
         var finishPassword = new TaskCompletionSource<string?>();
         var viewModel = new MainViewModel(askPassword: _ => finishPassword.Task);
         await viewModel.LoadAsync([WritePdf("first.pdf", 1)]);
@@ -391,7 +389,7 @@ public sealed class MainViewModelTests : IDisposable
         bool saveRan = false;
 
         // The password prompt holds the load open for as long as the test likes.
-        Task load = viewModel.LoadAsync([locked]);
+        Task load = viewModel.LoadAsync([WriteLockedPdf()]);
 
         Assert.False(viewModel.CanSave);
         Assert.False(await viewModel.RunSaveAsync(() =>
@@ -407,6 +405,62 @@ public sealed class MainViewModelTests : IDisposable
         Assert.True(viewModel.CanSave);
         Assert.Equal([false, true], canSaveSeen);
         Assert.True(await viewModel.RunSaveAsync(() => Task.FromResult(true)));
+    }
+
+    // The close dialog's Save: the user has chosen to leave, so it waits for the load rather than
+    // being refused, and saves what the load added.
+    [Fact]
+    public async Task RunSaveAfterLoadingAsync_WaitsForTheLoadThenSaves()
+    {
+        var finishPassword = new TaskCompletionSource<string?>();
+        var viewModel = new MainViewModel(askPassword: _ => finishPassword.Task);
+        await viewModel.LoadAsync([WritePdf("first.pdf", 1)]);
+        Task load = viewModel.LoadAsync([WriteLockedPdf(), WritePdf("second.pdf", 2)]);
+        int? pagesWhenSaved = null;
+
+        Task<bool> save = viewModel.RunSaveAfterLoadingAsync(
+            () =>
+            {
+                pagesWhenSaved = viewModel.TotalPageCount;
+                return Task.FromResult(true);
+            },
+            CancellationToken.None);
+        await Task.Delay(200);
+
+        Assert.False(save.IsCompleted);
+        Assert.Null(pagesWhenSaved);
+
+        finishPassword.SetResult(null);
+        await load;
+
+        Assert.True(await save.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(3, pagesWhenSaved);
+        Assert.False(viewModel.IsSaving);
+    }
+
+    [Fact]
+    public async Task RunSaveAfterLoadingAsync_CancelledWhileWaiting_DoesNotSave()
+    {
+        var finishPassword = new TaskCompletionSource<string?>();
+        var viewModel = new MainViewModel(askPassword: _ => finishPassword.Task);
+        await viewModel.LoadAsync([WritePdf("first.pdf", 1)]);
+        Task load = viewModel.LoadAsync([WriteLockedPdf()]);
+        using var cancellation = new CancellationTokenSource();
+        bool saveRan = false;
+
+        Task<bool> save = viewModel.RunSaveAfterLoadingAsync(
+            () =>
+            {
+                saveRan = true;
+                return Task.FromResult(true);
+            },
+            cancellation.Token);
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => save);
+        finishPassword.SetResult(null);
+        await load;
+        Assert.False(saveRan);
     }
 
     // Every editing control's IsEnabled binding hangs on this notification, not on reading CanEdit.
@@ -792,6 +846,14 @@ public sealed class MainViewModelTests : IDisposable
         var viewModel = new MainViewModel();
         await viewModel.LoadAsync([WritePdf("long.pdf", 3), WritePdf("short.pdf", 2)]);
         return viewModel;
+    }
+
+    // One page, password "secret": loading it waits on the view model's askPassword.
+    private string WriteLockedPdf()
+    {
+        string path = Path.Combine(_folder, "locked.pdf");
+        TestPdf.WriteEncrypted(path, "secret", "owner", (200, 300, 0));
+        return path;
     }
 
     private string WritePdf(string name, int pageCount)

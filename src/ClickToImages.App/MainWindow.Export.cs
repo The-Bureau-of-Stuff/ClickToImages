@@ -30,6 +30,10 @@ public sealed partial class MainWindow
     private Task? _exportRun;
     private bool _closeConfirmed;
 
+    // Set while the close dialog's Save waits for PDFs still opening.
+    private CancellationTokenSource? _saveAfterLoadingWait;
+    private bool _closeWithoutSaving;
+
     // Also subscribes the controls' handlers, last, so setting them here doesn't echo back.
     private void ShowOptionsInControls()
     {
@@ -352,6 +356,16 @@ public sealed partial class MainWindow
             return;
         }
 
+        // Closed again while Save waits for PDFs to open: as closing mid-export, it stops the wait
+        // and closes without saving. The first close's handler does the closing, once it unwinds.
+        if (_saveAfterLoadingWait is { } wait)
+        {
+            args.Cancel = true;
+            _closeWithoutSaving = true;
+            wait.Cancel();
+            return;
+        }
+
         if (!ViewModel.HasUnsavedChanges || ViewModel.IsSaving)
         {
             return;
@@ -362,7 +376,7 @@ public sealed partial class MainWindow
         ContentDialogResult result = await ShowDialogAsync(CloseConfirmDialog);
         bool shouldClose = result switch
         {
-            ContentDialogResult.Primary => await ExportAsync(),
+            ContentDialogResult.Primary => await SaveAfterLoadingAsync() || _closeWithoutSaving,
             ContentDialogResult.Secondary => true,
             _ => false,
         };
@@ -370,6 +384,44 @@ public sealed partial class MainWindow
         if (shouldClose)
         {
             CloseWithoutAsking();
+        }
+    }
+
+    // The close dialog's Save, which waits for PDFs still opening rather than being refused, with
+    // a row saying so whose Cancel stops the wait and leaves the window open, as a cancelled save
+    // does.
+    private async Task<bool> SaveAfterLoadingAsync()
+    {
+        if (!ViewModel.IsLoadingDocuments)
+        {
+            return await ExportAsync();
+        }
+
+        using var wait = new CancellationTokenSource();
+        _saveAfterLoadingWait = wait;
+        Messages.Show(
+            WaitingToSaveMessageKey,
+            MessageSeverity.Info,
+            ResourceLoader.GetString("WaitingToSaveMessage"),
+            new MessageAction(ResourceLoader.GetString("WaitingToSaveCancelAction"), wait.Cancel));
+        try
+        {
+            return await ViewModel.RunSaveAfterLoadingAsync(
+                () =>
+                {
+                    Messages.Close(WaitingToSaveMessageKey);
+                    return PlanAndRunExportAsync();
+                },
+                wait.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            Messages.Close(WaitingToSaveMessageKey);
+            _saveAfterLoadingWait = null;
         }
     }
 

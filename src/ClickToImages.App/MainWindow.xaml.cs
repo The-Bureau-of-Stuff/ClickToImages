@@ -35,6 +35,7 @@ public sealed partial class MainWindow : Window
     private const string SavedMessageKey = "saved";
     private const string CopiedMessageKey = "copied";
     private const string ErrorMessageKey = "error";
+    private const string WaitingToSaveMessageKey = "waiting-to-save";
 
     private readonly ThumbnailLoader _thumbnails;
     private readonly IReadOnlyList<string> _launchPaths;

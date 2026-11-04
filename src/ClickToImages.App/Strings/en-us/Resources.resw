@@ -138,6 +138,11 @@
     <value>{0} of {1} pages saved</value>
     <comment>{0} = pages finished so far, {1} = pages being saved</comment>
   </data>
+  <data name="WaitingToSaveMessage" xml:space="preserve">
+    <value>Opening PDFs, then saving and closing&#8230;</value>
+    <comment>Shown after Save in the save-before-closing dialog, while PDFs are still opening</comment>
+  </data>
+  <data name="WaitingToSaveCancelAction" xml:space="preserve"><value>Cancel</value></data>
   <data name="NothingCheckedMessage" xml:space="preserve"><value>Tick at least one page to save.</value></data>
   <data name="NothingExportableMessage" xml:space="preserve"><value>None of the ticked pages can be read, so there is nothing to save.</value></data>
   <data name="NamingProblemMessage" xml:space="preserve">
