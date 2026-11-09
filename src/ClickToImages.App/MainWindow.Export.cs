@@ -9,6 +9,7 @@ using ClickToImages.Core.Rendering;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -163,7 +164,25 @@ public sealed partial class MainWindow
 
     private void RefreshSaveButton() => SaveButton.IsEnabled = ViewModel.CanSave;
 
-    private async void SaveButton_Click(object sender, RoutedEventArgs e) => await ExportThenOfferRatingAsync();
+    // Save disables itself for the export, and focus would go on to Help, where the next Enter opens
+    // Help. The grid holds focus meanwhile, so Save gets it back the way it had it, a click drawing no
+    // rectangle, and focus the user moved during the export stays where they put it.
+    private async void SaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        FocusState focusState = SaveButton.FocusState;
+        bool hadFocus = focusState != FocusState.Unfocused;
+        if (hadFocus)
+        {
+            FocusRootGrid();
+        }
+
+        await ExportThenOfferRatingAsync();
+
+        if (hadFocus && !_windowClosed && FocusManager.GetFocusedElement(RootGrid.XamlRoot) == RootGrid)
+        {
+            SaveButton.Focus(focusState);
+        }
+    }
 
     // Only an export the user asked for directly, never the save-then-close path, where a Store
     // dialog would hold the closing window open. And only a clean one: any of
@@ -287,6 +306,12 @@ public sealed partial class MainWindow
         }
         finally
         {
+            // Cancel goes with the panel, and focus would go on to Help, as from Save above.
+            if (CancelExportButton.FocusState != FocusState.Unfocused)
+            {
+                FocusRootGrid();
+            }
+
             ExportProgressPanel.Visibility = Visibility.Collapsed;
             _exportCancellation.Dispose();
             _exportCancellation = null;

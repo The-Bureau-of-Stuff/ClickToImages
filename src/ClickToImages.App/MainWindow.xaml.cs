@@ -50,6 +50,9 @@ public sealed partial class MainWindow : Window
     // Held by whichever ContentDialog is open; see ShowDialogAsync.
     private readonly SemaphoreSlim _dialogTurn = new(1, 1);
 
+    // A dialog can return, and another can reach its turn, after the window has gone.
+    private bool _windowClosed;
+
     private bool _optionsExpanded;
     // The page the overlay is showing; what its rotate buttons, tick box and R act on.
     private PageItem? _previewItem;
@@ -105,7 +108,11 @@ public sealed partial class MainWindow : Window
         ShowOptionsInControls();
         // On close rather than on every change: a Slider drag or typing in the pattern box would
         // otherwise write the file at every step.
-        Closed += (_, _) => AppSettings.Save(_options);
+        Closed += (_, _) =>
+        {
+            _windowClosed = true;
+            AppSettings.Save(_options);
+        };
 
         // On the root, not the grid, so the keys still work once focus is on the preview overlay's
         // controls or the toolbar. GridView marks arrow keys (and some others) handled before a
@@ -127,6 +134,7 @@ public sealed partial class MainWindow : Window
         RootGrid.XamlRoot.Changed += (root, _) => _thumbnails.SetRasterizationScale(root.RasterizationScale);
 
         PreviewOverlay.SizeChanged += (_, _) => FitPreviewImage();
+        FocusRootGrid();
 
         if (_launchPaths.Count > 0)
         {
@@ -217,6 +225,13 @@ public sealed partial class MainWindow : Window
     {
         if (((FrameworkElement)sender).Tag is DocumentGroup document)
         {
+            // Removing the last PDF takes the list and this button with it, and focus would fall to
+            // Undo, where Enter would put the PDF back. A row left behind takes focus by itself.
+            if (ViewModel.Documents.Count == 1)
+            {
+                FocusRootGrid();
+            }
+
             ViewModel.RemoveDocument(document);
         }
     }
@@ -306,6 +321,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // The empty state's button goes as the list fills, and focus would fall to Undo, where Enter
+        // wouldn't save. Moved first, so a password prompt the add raises hands it back here too.
+        if (sender == ChoosePdfsButton)
+        {
+            FocusRootGrid();
+        }
+
         await LoadPdfsAsync(files.Select(file => file.Path).ToList());
     }
 
@@ -369,13 +391,45 @@ public sealed partial class MainWindow : Window
         await _dialogTurn.WaitAsync();
         try
         {
+            if (_windowClosed)
+            {
+                return ContentDialogResult.None;
+            }
+
             dialog.XamlRoot = RootGrid.XamlRoot;
-            return await dialog.ShowAsync();
+            object? focused = FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+            ContentDialogResult result = await dialog.ShowAsync();
+
+            // Any real control gets focus back from the dialog; these two have nowhere to go back to.
+            if (focused is null || focused == RootGrid)
+            {
+                FocusRootGrid();
+            }
+
+            return result;
         }
         finally
         {
             _dialogTurn.Release();
         }
+    }
+
+    // Enter from RootGrid saves (RootGrid_KeyDown), but with nothing focused XAML gives focus to the
+    // first tab stop, Undo, whenever it can: on Enter's save, on a return from another window, and a
+    // ContentDialog has nothing to give focus back to. On Undo, Enter stops saving. XAML can't go back
+    // to nothing focused, so the grid takes focus itself: the keys come from the same source and it
+    // draws no rectangle. A tab stop only for this call, or Tab would pass through an invisible stop
+    // and a click on empty space would take focus from the control in use.
+    private void FocusRootGrid()
+    {
+        if (_windowClosed)
+        {
+            return;
+        }
+
+        RootGrid.IsTabStop = true;
+        RootGrid.Focus(FocusState.Programmatic);
+        RootGrid.IsTabStop = false;
     }
 
     private void OptionsHeaderButton_Click(object sender, RoutedEventArgs e) => SetOptionsExpanded(!_optionsExpanded);
