@@ -540,7 +540,8 @@ Certification Kit.
   only kernel32, shlwapi, dwmapi; shell extension and app exe import no socket/HTTP DLL; only
   WindowsAppSDK's unreferenced OAuth projection touches Windows.Web.Http; `LaunchUriAsync` hands
   Store and mailto links to other apps, 2026-10-28)
-- [ ] Passes Windows App Certification Kit
+- [x] Passes Windows App Certification Kit (overall PASS on the 1.0.0 Release package, 2026-11-13;
+  only the optional Blocked executables test failed, on advisory findings)
 
 ---
 
