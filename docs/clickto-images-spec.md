@@ -1,6 +1,6 @@
 # ClickTo: Images — Technical Specification
 
-**Project naming:** `ClickToImages.*`, following ClickTo: Slideshow. `Img2PDF` was the only app
+**Project naming:** `ClickToImages.*`, following ClickTo: Slideshow. `Img2PDF` (now ClickToPDF) was the only app
 to use an internal codename, and it stays the exception (decided 2026-10-02).
 **Product name:** ClickTo: Images
 **Target:** Windows 11 (22H2+), Windows 10 20H1+ as secondary
@@ -9,7 +9,7 @@ to use an internal codename, and it stays the exception (decided 2026-10-02).
 diagnostics, theme, title bar, rating prompt, cross-promo panel) comes from the `Bureau.Common`
 library as a git submodule. App logic is ported at source level from the shipped siblings,
 ClickTo: Slideshow (`ClickToSlideshow`, the newer and preferred source) and
-ClickTo: PDF (`Img2PDF`).
+ClickTo: PDF (`ClickToPDF`).
 **Start here:** §0 — how this app sits on the shared repo, and the family behaviour it inherits.
 
 ---
@@ -64,7 +64,7 @@ says explicitly why this app differs. Raise a conflict rather than quietly diver
 | This app's engine (`.Core`) | New work | §4 |
 
 Copy csproj, vcxproj and wapproj settings from **`ClickToSlideshow`** — the newest app — not
-from `Img2PDF`. Same for the shell extension: start from `ClickToSlideshow.ShellExtension`.
+from `ClickToPDF`. Same for the shell extension: start from `ClickToSlideshow.ShellExtension`.
 
 ### 0.3 Standard behaviour required from day one
 
@@ -236,7 +236,7 @@ larger, slower, more legally complicated way to do what the OS already does.
 
 ### 4.1 Shell extension (`ClickToImages.ShellExtension`)
 
-Ported from `ClickToSlideshow.ShellExtension`, not `Img2PDF.ShellExtension`. Slideshow's
+Ported from `ClickToSlideshow.ShellExtension`, not `ClickToPDF.ShellExtension`. Slideshow's
 version already has the fixed title and the bounded folder scan described below; PDF's has
 neither. New CLSID, new exe name, new title, new extension table. Module-path resolution, the
 packaged-vs-flat exe fallback, `ActivatePackagedApp` with `CoAllowSetForegroundWindow`,
@@ -323,7 +323,7 @@ the same; if it didn't, it would show as an ordinary open failure under its own 
 
 ### 4.3 Main app (`ClickToImages.App`)
 
-Single window, ported from `Img2PDF.App`'s `MainWindow`. The About dialog, title-bar theming
+Single window, ported from `ClickToPDF.App`'s `MainWindow`. The About dialog, title-bar theming
 and palette come from `Bureau.Common` rather than being ported.
 
 **The grid is for *selection*, not ordering.** This is the one meaningful behavioural
