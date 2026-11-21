@@ -1,6 +1,6 @@
 # ClickTo: Images — Release notes
 
-## 1.0.0 — not yet released
+## 1.0.0 — 21 November 2026
 
 First release on the Microsoft Store.
 
