@@ -99,6 +99,14 @@ Requires Visual Studio 2022 with the ".NET desktop development", "Desktop develo
 and "Windows application development" workloads. Open `ClickToImages.sln` and run the
 `ClickToImages.App` project directly, or run `build.ps1` to build the MSIX package.
 
+No signing certificate is included. Running `ClickToImages.App` directly needs none, but to install
+a locally built MSIX package you have to generate your own: a self-signed code-signing
+certificate whose Subject matches the `Publisher` in `Package.appxmanifest`, for example
+`New-SelfSignedCertificate -Type CodeSigningCert -Subject "<Publisher>" -CertStoreLocation Cert:\CurrentUser\My`.
+Export it as `src/ClickToImages.Package/ClickToImages.Package_TemporaryKey.pfx` (git-ignored), and trust it by
+importing it into `LocalMachine\TrustedPeople` from an elevated prompt.
+`build.ps1 -CertificateThumbprint <thumbprint>` signs from the certificate store instead.
+
 ## License
 
 All rights reserved — see [LICENSE](LICENSE). The source is shared here for portfolio purposes;
