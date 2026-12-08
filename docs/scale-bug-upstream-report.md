@@ -2,6 +2,10 @@
 
 Posted 2026-10-29 as https://github.com/microsoft/microsoft-ui-xaml/issues/12464.
 
+**Status:** closed 2026-12-07 as a duplicate of
+[#12434](https://github.com/microsoft/microsoft-ui-xaml/issues/12434), fixed upstream in Windows
+App SDK 2.6.5. Not yet retested here.
+
 ---
 
 ## Title
